@@ -941,6 +941,504 @@ describe('runCli', () => {
   });
 });
 
+const GLOBAL_HELP = `usage: cuisctl <command> [options] [--json]
+
+Commands:
+  create <name>     Create a stopped instance from the base image
+  status [<name>]   Show the home and instance states
+  start <name>      Start an instance
+  stop <name>       Stop an instance
+  reset <name>      Restore an instance to the base image
+  destroy <name>    Delete an instance
+  run <name> ...    Evaluate Smalltalk code in an instance
+
+Global options:
+  --json            Print the result as JSON
+  -h, --help        Show help
+
+Run 'cuisctl <command> --help' for its options.
+`;
+
+const START_HELP = `usage: cuisctl start <name> [options] [--json]
+
+Start an instance
+
+Options:
+  --headless   Start with no window (default: a window)
+  --bridge     Also serve the MCP bridge on port 6789
+
+Global options:
+  --json       Print the result as JSON
+  -h, --help   Show help
+`;
+
+const RUN_HELP = `usage: cuisctl run <name> (<code> | --file <path> | --stdin) [options] [--json]
+
+Evaluate Smalltalk code in an instance
+
+Options:
+  --file <path>         Read the code from a file
+  --stdin               Read the code from piped standard input
+  --headless            Run with no window (the default)
+  --gui                 Open the window
+  --save                Keep the changes of a passed run (default: discarded)
+  --detach              Leave the VM running after the run
+  --timeout <seconds>   Time limit for the code, 1 to 300 seconds (default: 60)
+
+Global options:
+  --json                Print the result as JSON
+  -h, --help            Show help
+`;
+
+const COMMAND_NAMES = ['create', 'status', 'start', 'stop', 'reset', 'destroy', 'run'];
+
+function helpCtx(overrides: Record<string, unknown> = {}) {
+  const onProgress = vi.fn();
+  return { env: {}, platform: 'darwin' as NodeJS.Platform, onProgress, ...overrides };
+}
+
+describe('help', () => {
+  it.each([['--help'], ['-h']])('prints the global help for %s with exit 0', async (token) => {
+    // Given
+    const ctx = helpCtx();
+
+    // When
+    const { stdout, exitCode } = await runCli([token], ctx);
+
+    // Then
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(GLOBAL_HELP);
+    expect(ctx.onProgress).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['start', START_HELP],
+    ['run', RUN_HELP],
+  ])('prints the exact help of %s', async (command, expected) => {
+    // When
+    const { stdout, exitCode } = await runCli([command, '--help'], helpCtx());
+
+    // Then
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(expected);
+  });
+
+  it.each([
+    ['create', 'usage: cuisctl create <name> [--json]', false],
+    ['status', 'usage: cuisctl status [<name>] [--json]', false],
+    ['start', 'usage: cuisctl start <name> [options] [--json]', true],
+    ['stop', 'usage: cuisctl stop <name> [options] [--json]', true],
+    ['reset', 'usage: cuisctl reset <name> [--json]', false],
+    ['destroy', 'usage: cuisctl destroy <name> [options] [--json]', true],
+    ['run', 'usage: cuisctl run <name> (<code> | --file <path> | --stdin) [options] [--json]', true],
+  ])('prints %s help with its synopsis, the global summary and the global options', async (command, synopsis, hasOptions) => {
+    // When
+    const { stdout, exitCode } = await runCli([command, '-h'], helpCtx());
+
+    // Then
+    expect(exitCode).toBe(0);
+    const lines = stdout.split('\n');
+    expect(lines[0]).toBe(synopsis);
+    expect(lines[1]).toBe('');
+    const globalLine = GLOBAL_HELP.split('\n').find((line) => line.startsWith(`  ${command} `)) as string;
+    expect(lines[2]).toBe(globalLine.replace(/^ {2}\S+ \S+( \S+)? +/, ''));
+    expect(lines[3]).toBe('');
+    expect(lines[4] === 'Options:').toBe(hasOptions);
+    const globalSection = stdout.slice(stdout.indexOf('Global options:'));
+    expect(globalSection.replace(/ +/g, ' ').trimEnd()).toBe(
+      GLOBAL_HELP.slice(GLOBAL_HELP.indexOf('Global options:'), GLOBAL_HELP.indexOf("Run '")).replace(/ +/g, ' ').trimEnd(),
+    );
+    expect(stdout.endsWith('\n')).toBe(true);
+    expect(stdout).not.toContain('\n\n\n');
+  });
+
+  it.each([
+    ['stop', ['  --save       Save the image before stopping (default: not saved)']],
+    ['destroy', ['  --yes        Confirm the deletion, including the user files']],
+  ])('lists the %s options with their descriptions', async (command, rows) => {
+    // When
+    const { stdout } = await runCli([command, '--help'], helpCtx());
+
+    // Then
+    const options = stdout.slice(stdout.indexOf('Options:\n') + 'Options:\n'.length, stdout.indexOf('\n\nGlobal options:'));
+    expect(options.split('\n')).toEqual(rows);
+  });
+
+  it.each([[['nosuch', '--help']], [['nosuch', '--bogus', '--help']], [['--help', 'nosuch', 'demo', '--save', '--detach']]])(
+    'reports %j as unknown command, exit 2, in text and JSON',
+    async (argv) => {
+      // When
+      const text = await runCli(argv, helpCtx());
+      const json = await runCli([...argv, '--json'], helpCtx());
+
+      // Then
+      expect(text.exitCode).toBe(2);
+      expect(text.stdout.split('\n')[0]).toBe('error: unknown command: nosuch');
+      expect(json.exitCode).toBe(2);
+      expect(JSON.parse(json.stdout).error).toMatchObject({ kind: 'usage', message: 'unknown command: nosuch' });
+    },
+  );
+
+  it.each([
+    [['--file', 'x', '--help'], GLOBAL_HELP],
+    [['--timeout', '5', 'start', '--help'], START_HELP],
+    [['--file=x', 'start', '-h'], START_HELP],
+    [['--json', '-h'], GLOBAL_HELP],
+    [['start', 'stop', '--help'], START_HELP],
+    [['-h', '--', 'start'], START_HELP],
+    [['run', 'demo', '--file', '--help'], RUN_HELP],
+    [['-h', '--file', '--', 'start'], START_HELP],
+  ])('finds the named command of %j as in a normal invocation', async (argv, expected) => {
+    // When
+    const { stdout, exitCode } = await runCli(argv, helpCtx());
+
+    // Then
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(expected);
+  });
+
+  it.each([
+    [['-h', '--', '-x'], '-x'],
+    [['-', '-h'], '-'],
+  ])('reports %j as unknown command %s', async (argv, command) => {
+    // When
+    const { stdout, exitCode } = await runCli(argv, helpCtx());
+
+    // Then
+    expect(exitCode).toBe(2);
+    expect(stdout.split('\n')[0]).toBe(`error: unknown command: ${command}`);
+  });
+
+  it('never takes a help token after -- as a help request', async () => {
+    // When
+    const status = await runCli(['status', '--json', '--', '-h'], helpCtx());
+    const run = await runCli(['run', 'demo', '--', '--help'], helpCtx({ platform: 'linux' }));
+
+    // Then
+    expect(status.exitCode).toBe(1);
+    expect(JSON.parse(status.stdout).error.kind).toBe('invalid_name');
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout.split('\n')[0]).toMatch(/^error: .*macOS/);
+  });
+
+  it('runs the code --help given after -- in run', async () => {
+    // Given
+    const lifecycle = await makeLifecycleHome();
+    try {
+      await writeFakeVmConfig(lifecycle.paths.imageDir, { run: 'passed', result: '1', elapsedMs: 3 });
+      const ctx = helpCtx({
+        env: { CUISCTL_HOME: lifecycle.home },
+        runOptions: { startTimeoutMs: 10000, pollIntervalMs: 50 },
+      });
+
+      // When
+      const { stdout, exitCode } = await runCli(['run', 'demo', '--', '--help'], ctx);
+
+      // Then
+      expect(exitCode).toBe(0);
+      expect(stdout).toContain('demo: passed');
+      expect(stdout).toContain('--help');
+      expect(stdout).not.toContain('usage:');
+    } finally {
+      await lifecycle.cleanup();
+    }
+  }, 30000);
+});
+
+describe('help invariants', () => {
+  const ALL_FLAGS = ['--headless', '--bridge', '--save', '--yes', '--file', '--timeout', '--gui', '--detach', '--stdin'];
+  const flagArgs = (flag: string) => (flag === '--file' ? [flag, 'x'] : flag === '--timeout' ? [flag, '5'] : [flag]);
+
+  async function helpScreens(): Promise<Record<string, string>> {
+    const screens: Record<string, string> = { global: (await runCli(['--help'], helpCtx())).stdout };
+    for (const command of COMMAND_NAMES) screens[command] = (await runCli([command, '--help'], helpCtx())).stdout;
+    return screens;
+  }
+
+  function listedFlags(screen: string): string[] {
+    if (!screen.includes('Options:\n')) return [];
+    const section = screen.slice(screen.indexOf('Options:\n') + 'Options:\n'.length, screen.indexOf('\n\nGlobal options:'));
+    return section.split('\n').map((line) => line.trim().split(' ')[0]);
+  }
+
+  it.each([[['--help=yes']], [['-hx']], [['start', 'demo', '--help=1']]])(
+    'treats %j as an unknown option, not a help request',
+    async (argv) => {
+      // When
+      const { stdout, exitCode } = await runCli(argv, helpCtx());
+
+      // Then
+      expect(exitCode).toBe(2);
+      expect(stdout.split('\n')[0]).toMatch(/^error: unknown option: -/);
+    },
+  );
+
+  it.each([
+    [['--help', 'start']],
+    [['start', '--help', 'demo']],
+    [['start', 'demo', '-h']],
+    [['-h', 'start', '--help']],
+    [['start', '-h', '-h', '--help']],
+  ])('shows start help exactly once for %j', async (argv) => {
+    // When
+    const { stdout, exitCode } = await runCli(argv, helpCtx());
+
+    // Then
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(START_HELP);
+  });
+
+  it.each([
+    [['start', '--bogus', '--help'], 'start'],
+    [['run', 'demo', '--save', '--detach', '--help'], 'run'],
+    [['start', '--help'], 'start'],
+    [['create', 'Bad_Name', '--help'], 'create'],
+    [['status', 'a', 'b', 'c', '--help'], 'status'],
+    [['stop', 'nope', '--help'], 'stop'],
+    [['reset', 'demo', '--yes', '--help'], 'reset'],
+    [['destroy', 'demo', '--file', '--help'], 'destroy'],
+  ])('shows help with exit 0 for %j despite its errors, touching nothing', async (argv, command) => {
+    // Given
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'cuisctl-runcli-help-'));
+    const home = path.join(parent, 'nonexistent-home');
+    try {
+      const ctx = helpCtx({ env: { CUISCTL_HOME: home } });
+
+      // When
+      const { stdout, exitCode } = await runCli(argv, ctx);
+
+      // Then
+      expect(exitCode).toBe(0);
+      expect(stdout).toBe((await runCli([command, '--help'], helpCtx())).stdout);
+      await expect(fs.access(home)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(ctx.onProgress).not.toHaveBeenCalled();
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('shows the help of a macOS-only command off macOS', async () => {
+    // When
+    const { stdout, exitCode } = await runCli(['start', 'demo', '--help'], helpCtx({ platform: 'linux' }));
+
+    // Then
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe(START_HELP);
+  });
+
+  it('never reads stdin, a --file, the home or reports progress, even with --stdin and --file', async () => {
+    // Given
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'cuisctl-runcli-help-'));
+    const home = path.join(parent, 'nonexistent-home');
+    try {
+      const readStdin = vi.fn(async () => {
+        throw new Error('stdin read');
+      });
+      const ctx = helpCtx({ env: { CUISCTL_HOME: home }, readStdin });
+
+      // When
+      const { stdout, exitCode } = await runCli(['run', 'demo', '--stdin', '--file', '/nonexistent', '--help'], ctx);
+
+      // Then
+      expect(exitCode).toBe(0);
+      expect(stdout).toBe(RUN_HELP);
+      expect(readStdin).not.toHaveBeenCalled();
+      expect(ctx.onProgress).not.toHaveBeenCalled();
+      await expect(fs.access(home)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('answers start and stop help at once while another process holds the instance lock, changing nothing', async () => {
+    // Given
+    const lh = await makeLifecycleHome();
+    const child = spawn('sleep', ['30']);
+    try {
+      const pid = child.pid as number;
+      await fs.mkdir(locksDir(lh.home), { recursive: true });
+      await fs.writeFile(instanceLockFile(lh.home, 'demo'), JSON.stringify({ pid, startTime: await processStartTime(pid) }));
+      const before = await snapshotDir(lh.home);
+      const ctx = helpCtx({ env: { CUISCTL_HOME: lh.home } });
+
+      for (const command of ['start', 'stop']) {
+        // When
+        const t0 = Date.now();
+        const { stdout, exitCode } = await runCli([command, 'demo', '--help'], ctx);
+
+        // Then
+        expect(Date.now() - t0).toBeLessThan(2000);
+        expect(exitCode).toBe(0);
+        expect(stdout.startsWith(`usage: cuisctl ${command} `)).toBe(true);
+      }
+      expect(await snapshotDir(lh.home)).toEqual(before);
+    } finally {
+      child.kill();
+      await lh.cleanup();
+    }
+  }, 30000);
+
+  it('gives the same help on every platform and with or without a home and instances', async () => {
+    // Given
+    const lh = await makeLifecycleHome();
+    try {
+      const contexts = [
+        helpCtx(),
+        helpCtx({ platform: 'linux' }),
+        helpCtx({ platform: 'win32' }),
+        helpCtx({ env: { CUISCTL_HOME: lh.home } }),
+        helpCtx({ env: { CUISCTL_HOME: lh.home }, platform: 'linux' }),
+      ];
+
+      for (const argv of [['--help'], ['start', '--help'], ['run', '-h']]) {
+        // When
+        const outputs = await Promise.all(contexts.map((ctx) => runCli(argv, ctx)));
+
+        // Then
+        for (const output of outputs) expect(output).toEqual(outputs[0]);
+      }
+    } finally {
+      await lh.cleanup();
+    }
+  }, 30000);
+
+  it('prints byte-identical help with --json anywhere, as text ending with a newline', async () => {
+    for (const argv of [['--help'], ...COMMAND_NAMES.map((command) => [command, '-h'])]) {
+      // When
+      const plain = await runCli(argv, helpCtx());
+      const jsonTail = await runCli([...argv, '--json'], helpCtx());
+      const jsonHead = await runCli(['--json', ...argv], helpCtx());
+
+      // Then
+      expect(plain.exitCode).toBe(0);
+      expect(plain.stdout.endsWith('\n')).toBe(true);
+      expect(plain.stdout.startsWith('{')).toBe(false);
+      expect(jsonTail).toEqual(plain);
+      expect(jsonHead).toEqual(plain);
+    }
+  });
+
+  it('keeps every help line within 80 characters with descriptions in one column per screen', async () => {
+    // Given
+    const screens = await helpScreens();
+
+    for (const [name, screen] of Object.entries(screens)) {
+      // When
+      const lines = screen.split('\n');
+      const rows = lines.filter((line) => line.startsWith('  '));
+      const columns = new Set(rows.map((row) => /^ {2}\S+(?: \S+)*? {2,}/.exec(row)?.[0].length));
+
+      // Then
+      for (const line of lines) expect(line.length, `${name}: ${line}`).toBeLessThanOrEqual(80);
+      expect(rows.length, name).toBeGreaterThan(0);
+      expect(columns.size, name).toBe(1);
+      expect(columns.has(undefined), name).toBe(false);
+    }
+  });
+
+  it('lists no command-specific flag in the global help', async () => {
+    // When
+    const { stdout } = await runCli(['--help'], helpCtx());
+
+    // Then
+    const optionLines = stdout.split('\n').filter((line) => line.startsWith('  -'));
+    expect(optionLines.map((line) => line.trim().split(/ {2,}/)[0])).toEqual(['--json', '-h, --help']);
+    const commandLines = stdout.split('\n').filter((line) => /^ {2}[a-z]/.test(line));
+    expect(commandLines.map((line) => line.trim().split(' ')[0])).toEqual(COMMAND_NAMES);
+  });
+
+  it('lists for each command exactly the flags it accepts', async () => {
+    // Given
+    const screens = await helpScreens();
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'cuisctl-runcli-help-'));
+    const home = path.join(parent, 'nonexistent-home');
+    try {
+      const ctx = helpCtx({
+        env: { CUISCTL_HOME: home },
+        readStdin: async () => ({ text: '1', isTTY: false }),
+      });
+
+      for (const command of COMMAND_NAMES) {
+        const listed = listedFlags(screens[command]);
+        for (const flag of ALL_FLAGS) {
+          // When
+          const { stdout } = await runCli([command, 'Bad_Name', ...flagArgs(flag)], ctx);
+
+          // Then
+          const rejected = stdout.split('\n')[0] === `error: unknown option: ${flag}`;
+          expect(rejected, `${command} ${flag}`).toBe(!listed.includes(flag));
+        }
+      }
+      await expect(fs.access(home)).rejects.toMatchObject({ code: 'ENOENT' });
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('usage hint', () => {
+  const COMMAND_LIST = 'usage: cuisctl <create|status|start|stop|reset|destroy|run> [--json] [name]';
+  const general = `${COMMAND_LIST}; run 'cuisctl --help' for details`;
+  const pointer = (command: string) => `${COMMAND_LIST}; run 'cuisctl ${command} --help' for details`;
+
+  it.each([
+    [[], general],
+    [['frobnicate', 'demo'], general],
+    [['nosuch', '--help'], general],
+    [['start'], pointer('start')],
+    [['status', 'a', 'b'], pointer('status')],
+    [['create', 'demo', '--save'], pointer('create')],
+    [['start', '--bogus', 'demo'], pointer('start')],
+    [['--file', 'x', 'run', '--bogus'], pointer('run')],
+  ])('gives %j the hint %s in text and in JSON, with message, kind and exit code unchanged', async (argv, hint) => {
+    // Given
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'cuisctl-runcli-hint-'));
+    const home = path.join(parent, 'nonexistent-home');
+    try {
+      const ctx = { env: { CUISCTL_HOME: home }, platform: 'darwin' as const, onProgress: () => {} };
+
+      // When
+      const text = await runCli(argv, ctx);
+      const json = await runCli([...argv, '--json'], ctx);
+
+      // Then
+      expect(text.exitCode).toBe(2);
+      expect(text.stdout.split('\n').find((line) => line.startsWith('hint: '))).toBe(`hint: ${hint}`);
+      expect(json.exitCode).toBe(2);
+      const doc = JSON.parse(json.stdout);
+      expect(doc.error.kind).toBe('usage');
+      expect(doc.error.hint).toBe(hint);
+      expect(`error: ${doc.error.message}`).toBe(text.stdout.split('\n')[0]);
+      await expect(fs.access(home)).rejects.toThrow();
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it.each([[['run', 'demo']], [['run', 'demo', '1', '--timeout', '0']]])(
+    'keeps the run input usage error %j without a hint',
+    async (argv) => {
+      // Given
+      const { home, cleanup } = await makeTempHome();
+      try {
+        const ctx = { env: { CUISCTL_HOME: home }, platform: 'darwin' as const, onProgress: () => {} };
+
+        // When
+        const text = await runCli(argv, ctx);
+        const json = await runCli([...argv, '--json'], ctx);
+
+        // Then
+        expect(text.exitCode).toBe(2);
+        expect(text.stdout).not.toContain('hint:');
+        expect(JSON.parse(json.stdout).error.kind).toBe('usage');
+        expect(JSON.parse(json.stdout).error.hint).toBeUndefined();
+      } finally {
+        await cleanup();
+      }
+    },
+  );
+});
+
 describe('run off macOS', () => {
   it('fails run with unsupported_platform, exit 1 and nothing touched, without creating the home', async () => {
     // Given
