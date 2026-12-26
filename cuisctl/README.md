@@ -39,6 +39,35 @@ cuisctl run <name> --stdin [options]
 
 Each command accepts only its own flags; any other flag (for example `create --save`) is a `usage` error.
 
+### Help
+
+`cuisctl --help` (or `-h`) lists the commands; `cuisctl <command> --help` shows that command's
+synopsis, description and flags, with each flag's default.
+
+```
+$ cuisctl stop --help
+usage: cuisctl stop <name> [options] [--json]
+
+Stop an instance
+
+Options:
+  --save       Save the image before stopping (default: not saved)
+
+Global options:
+  --json       Print the result as JSON
+  -h, --help   Show help
+```
+
+- `--help` / `-h` may appear anywhere before `--`; help wins over everything else on the command
+  line (unknown or conflicting options, a missing or invalid name, extra arguments, a macOS-only
+  command on another platform) and exits 0. The one exception: when the named command does not
+  exist (`cuisctl nosuch --help`), it is a `usage` error `unknown command: nosuch` (exit 2).
+- Help is plain text on stdout; `--json` is ignored.
+- After `--`, `--help` and `-h` are ordinary arguments: `cuisctl run demo -- --help` runs the
+  code `--help`.
+- Help touches nothing: no home, no instance, no lock, no process, no `--file` and no stdin.
+- `cuisctl` with no arguments is still a `usage` error (`missing command`), not help.
+
 `create <name>` makes a new stopped instance from the pinned base image.
 
 ```
@@ -352,11 +381,20 @@ the next `create`.
 
 | Exit code | Meaning |
 |-----------|---------|
-| 0 | ok |
+| 0 | ok (including help) |
 | 1 | command error (including `not_saved`, `run_failed`, `run_timed_out`, `interrupted`) |
 | 2 | usage error (`usage`) |
 
-Text errors are `error: <message>`, plus a `hint: <hint>` line when there is one.
+Text errors are `error: <message>`, plus a `hint: <hint>` line when there is one. A `usage` error's
+hint lists the commands and points to help: to the named command's help when the command line
+names an existing command, else to `cuisctl --help`. The `run` input errors (no code source, bad
+`--timeout` and so on) carry no hint.
+
+```
+$ cuisctl start --bogus demo
+error: unknown option: --bogus
+hint: usage: cuisctl <create|status|start|stop|reset|destroy|run> [--json] [name]; run 'cuisctl start --help' for details
+```
 
 ```
 $ cuisctl status demo --json

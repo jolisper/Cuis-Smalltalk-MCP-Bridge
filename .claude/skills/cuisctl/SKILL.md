@@ -9,6 +9,7 @@ Thin wrapper over the `cuisctl` CLI. It adds no behavior of its own: each reques
 
 - Use `cuisctl` when it is on `PATH`; otherwise `node <repo>/cuisctl/dist/cli.js` (`<repo>` = this checkout; build with `cd cuisctl && npm install && npm run build` if `dist/` is missing).
 - Always add `--json`. Report the result's message, or the error's `message` and `hint`, verbatim.
+- The one exception: to discover the commands or a command's flags, run `cuisctl --help` or `cuisctl <command> --help` without `--json` (help is text only).
 - The process exit code is the outcome: 0 ok, 1 command error, 2 usage error.
 - macOS only, except `status`, which runs anywhere.
 
