@@ -1,5 +1,6 @@
 ---
-status: complete
+status: archived
+archived: 2026-12-26
 started: 2026-12-26
 ---
 
@@ -72,3 +73,12 @@ without its value.
 /Users/jolisper/Source/Cuis-Smalltalk-MCP-Bridge/cuisctl/README.md
 /Users/jolisper/Source/Cuis-Smalltalk-MCP-Bridge/.claude/skills/cuisctl/SKILL.md
 
+
+## Retrospective
+
+All 9 planned phases were completed in one auto pass: 4 scaffolding (1, 3, 8, 9) and 5 TDD (2, 4, 5, 6, 7). Tests went from 385 to 451 passing (+66), with 33 opt-in real-Cuis tests skipped. Nothing deviated from the functional spec. The only choices made without asking were the flag order in per-command help, which follows invariant 20's order, the flag descriptions, and reviewing documentation invariants 26 and 27 instead of testing them. The verification round found no defects. Static checks covered 25 of 27 invariants with tests; dynamic checks passed 25 and skipped 26 and 27, which have no runtime surface. Invariant 11 was checked live on macOS only, and injected-platform tests cover the other platforms.
+
+Lessons:
+- Holding each command's options in one record and checking for help before parsing let the phase 6–7 invariant tests pass on their first run.
+- One `runCli` abort test stalled once under full-suite load and passed on rerun. It's worth watching for flakiness.
+- `--help=yes` and `-hx` still report `--help` and `-h` as unknown options, because `parseArgs` names the option without its value. The spec meant to keep this existing behavior.
