@@ -2,7 +2,8 @@
 
 A bridge that exposes read-only reflection into a running Cuis Smalltalk image — categories,
 classes, protocols, methods, source, and comments — as MCP tools, so Claude Code can explore a
-live image the way a developer would through the System Browser.
+live image the way a developer would through the System Browser. It can also read and write one
+shared workspace window in the image, whose text only the user can evaluate.
 
 The bridge has two halves: a small package loaded into the Cuis image (`mcp-bridge/image/`)
 that runs a TCP server, and a Node.js process (`mcp-bridge/server/`) that speaks MCP over
@@ -41,11 +42,19 @@ To load:
 2. Browse to `mcp-bridge/image/MCP-Bridge.pck.st` and fileIn it.
 3. Confirm it registers under **Installed Packages** (World menu → Open... → Installed
    Packages) as `MCP-Bridge`, alongside a new `MCP-Bridge` class category containing
-   `McpBridgeServer`, `McpBridgeConnection`, and `McpBridgeConnectionQueue`.
+   `McpBridgeServer`, `McpBridgeConnection`, `McpBridgeConnectionQueue`, and
+   `McpBridgeSharedWorkspace`.
 
 (This describes the normal interactive File List workflow. It's a different, GUI-driven load
 path from the headless `CodePackageFile installPackage:` mechanism used by this initiative's
 automated tests, which has its own ordering quirks — not relevant here.)
+
+**Updating an image that already has the package.** An image saved with an older `MCP-Bridge`
+keeps that older version, and every tool call fails with `protocol_mismatch`. Run
+`McpBridgeServer stop.` in it, fileIn the new `MCP-Bridge.pck.st` the same way, start the server
+again (step 3), and save the image. This also applies to `cuisctl start <name> --bridge`: it
+installs the package only when the image doesn't have `McpBridgeServer`, so it doesn't replace an
+old one.
 
 ## 3. Start the Cuis-side server
 
@@ -112,7 +121,7 @@ the file.
    Claude Code session. `cuis-mcp-bridge` should show as connected. If it shows as failed,
    double-check the path in the config is absolute and that `npm run build` actually produced
    `dist/index.js` (step 1).
-3. The 16 tools listed below (`list_categories`, `list_classes`, etc.) should now be available
+3. The 18 tools listed below (`list_categories`, `list_classes`, etc.) should now be available
    to Claude Code for use in conversation.
 
 Check Claude Code's own MCP documentation if this registration format has changed since
@@ -155,6 +164,11 @@ whole bridge failing to start.
 - `get_platform_subtype` — Get the platform subtype (e.g. `'arm64'`).
 - `get_loaded_modules` — List the VM modules as `{ builtin, loaded }` arrays of names, each
   with its `(i)`/`(e)` suffix, as the VM reports them.
+- `read_workspace` — Read the shared workspace. Takes no parameters and returns
+  `{ open, text, revision, selection }`. See "The shared workspace" below.
+- `write_workspace` — Append to the shared workspace or replace its text. Takes `text`
+  (required), `mode` (`"append"`, the default, or `"replace"`) and `revision` (for replace only),
+  and returns `{ created, revision }`.
 - `setup_vm_mirror` — Host-side, no Cuis image needed. Start (or check on) a local bare mirror
   of the OpenSmalltalk VM source. Takes no parameters and returns immediately with
   `{ "status": "ready" | "in_progress" | "started" }`; `started` means a background
@@ -172,6 +186,26 @@ whole bridge failing to start.
   for the commit carrying the running stamp.
 - `run_smalltalk` — Host-side, no Cuis image needed. Run Smalltalk code (mostly SUnit tests) in a
   transient headless Cuis and get a structured outcome. See "`run_smalltalk`" below.
+
+### The shared workspace
+
+`read_workspace` and `write_workspace` work on one ordinary Cuis workspace window titled "Agent
+Workspace", which you and Claude Code can both edit:
+
+- The first write opens it, without taking the keyboard focus. Later writes don't move, raise or
+  expand it, and each one is a single undo step. No other workspace is ever read or written.
+- The bridge never evaluates the text. You do, with Do-it or Print-it as usual.
+- Reading includes your unsaved edits and the text you have selected.
+- Replacing needs the `revision` of the text being replaced, from a read just before. If you typed
+  something in between, the write fails with `stale_revision` and your text stays. Appending needs
+  no revision, and always goes at the end.
+- The text can take up to 64 KB (65,536 bytes of UTF-8).
+- Closing the window discards its text. The next write opens a new one.
+- Stopping the server leaves the window and its text alone. If you save the image with the window
+  open, it is still the shared workspace when the image starts again.
+- It needs a visible image: a headless one answers `no_ui`. While Cuis is busy, for example with a
+  dialog open or a long Do-it, both tools fail with `ui_busy` after 3 seconds, and nothing is
+  written later.
 
 `setup_vm_mirror` requires `git` on PATH (`git_unavailable` otherwise). Its only writes are
 under `~/.cuis-mcp-bridge/` (`vm-mirror/`, `vm-mirror.lock`, `vm-mirror.error`, and a transient
@@ -310,22 +344,31 @@ and test scripts. Its error kinds, reported by `run_smalltalk` as `setup_error` 
 
 ## Troubleshooting
 
-Cuis-side tool calls can fail with one of six structured error codes:
+Cuis-side tool calls can fail with one of ten structured error codes:
 
 - `not_found` — the category, class, protocol, selector, or side you named doesn't exist in
   the image. Check spelling/casing.
 - `invalid_request` — a required parameter was missing or malformed. The Cuis side never even
   looked at the image for this one.
-- `internal_error` — an unexpected failure on the Cuis side while performing the reflection
+- `internal_error` — an unexpected failure on the Cuis side while performing the
   operation. Likely a bug — worth reporting with the exact tool call that triggered it.
 - `protocol_mismatch` — the bridge process and the loaded `MCP-Bridge.pck.st` package disagree
-  on protocol version. Rebuild the bridge (`npm run build`) and/or reload the Cuis-side
-  package so both sides are in sync.
+  on protocol version. Rebuild the bridge (`npm run build`) and restart Claude Code, and/or
+  reload the Cuis-side package (see "Updating an image" in step 2) so both sides are in sync.
 - `session_busy` — another connection is already active against the Cuis-side server (only one
   is allowed at a time). Wait for it to finish or go idle past the inactivity timeout, or
   restart the Cuis-side server.
 - `unreachable` — the bridge couldn't reach the Cuis-side server at all. Start the Cuis-side
   server first (`McpBridgeServer startOn: 6789.`), and confirm nothing else is using port 6789.
+  From `write_workspace`, the message may say that the write may or may not have been applied:
+  the connection was lost after sending it. The bridge doesn't send it again; read first.
+- `stale_revision` — the shared workspace changed since the revision was read, or a replace of an
+  open workspace had no revision. Nothing was written. Read again.
+- `text_too_large` — the shared workspace has, or would have, more than 64 KB. Nothing was
+  written.
+- `ui_busy` — Cuis didn't respond within 3 seconds, usually because of an open dialog or a long
+  evaluation. Nothing was written, and it won't be later.
+- `no_ui` — the image is headless, so there is no window to share.
 
 The host-side VM source tools (`setup_vm_mirror`, `get_vm_source`) don't talk to Cuis and use
 their own codes instead, reported as `"<code>: <message>"`:
