@@ -4,8 +4,8 @@
 
 import { CuisctlError } from '../errors.js';
 
-const DEFAULT_TIMEOUT_SECONDS = 60;
-const MAX_TIMEOUT_SECONDS = 300;
+export const DEFAULT_TIMEOUT_SECONDS = 60;
+export const MAX_TIMEOUT_SECONDS = 300;
 
 export interface RunInputOptions {
   code?: string;

@@ -213,6 +213,35 @@ describe('cuisctl entry point (dist/cli.js)', () => {
     }
   }, 120000);
 
+  it('prints help promptly with exit 0, nothing on stderr and no home created, even for run --stdin with an open stdin', async () => {
+    // Given
+    const parent = await fs.mkdtemp(path.join(os.tmpdir(), 'cuisctl-help-entry-'));
+    const home = path.join(parent, 'nonexistent-home');
+    try {
+      const env = { ...process.env, CUISCTL_HOME: home };
+
+      // When
+      const t0 = Date.now();
+      const global = await runEntry(['--help'], { env, cwd: parent, stdin: 'open-pipe' });
+      const run = await runEntry(['run', 'demo', '--stdin', '--help'], { env, cwd: parent, stdin: 'open-pipe' });
+      const elapsed = Date.now() - t0;
+
+      // Then
+      expect(global.code).toBe(0);
+      expect(global.stdout.startsWith('usage: cuisctl <command> [options] [--json]\n')).toBe(true);
+      expect(global.stderr).toBe('');
+      expect(run.code).toBe(0);
+      expect(run.stdout.startsWith('usage: cuisctl run <name> (<code> | --file <path> | --stdin)')).toBe(true);
+      expect(run.stdout.endsWith('\n')).toBe(true);
+      expect(run.stderr).toBe('');
+      expect(elapsed).toBeLessThan(10000);
+      await expect(fs.access(home)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(await fs.readdir(parent)).toEqual([]);
+    } finally {
+      await fs.rm(parent, { recursive: true, force: true });
+    }
+  }, 60000);
+
   describe('lifecycle commands (start/stop)', () => {
     const stripVolatile = (v: unknown): unknown => {
       if (Array.isArray(v)) return v.map(stripVolatile);
