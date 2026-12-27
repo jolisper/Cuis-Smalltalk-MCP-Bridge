@@ -139,7 +139,46 @@ const TOOL_METADATA: ToolMeta[] = [
       'List the VM modules (plugins) as { builtin, loaded } arrays of module names, with their (i)/(e) suffix, as the VM reports them.',
     inputSchema: { type: 'object', properties: {} },
   },
+  {
+    name: 'read_workspace',
+    description:
+      'Read the shared workspace, the "Agent Workspace" window in the running image that you and the user can both edit: { open, text, revision, selection }. Includes edits the user has not saved. `selection` is the text the user has selected, or null. Everything but `open` is null if the window is not open; reading never opens it.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'write_workspace',
+    description:
+      'Write Smalltalk code or any other text in the shared workspace, the "Agent Workspace" window in the running image, opening it if needed. The text is only shown: it is never run, and only the user can evaluate it. The default mode, "append", adds the text at the end and takes no revision. Mode "replace" replaces the whole text, including what the user typed: call read_workspace just before and pass the revision it answers, or omit it if the workspace is not open. If the text changed meanwhile, it fails with stale_revision and nothing is written. The whole text can take up to 64 KB. Answers { created, revision }; revision is null after appending to an open workspace.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        mode: { type: 'string', enum: ['append', 'replace'] },
+        revision: { type: 'string' },
+      },
+      required: ['text'],
+    },
+  },
 ];
+
+/** The most a workspace may take, in UTF-8 bytes with `\n` line ends; Cuis has the same limit. */
+const MAX_WORKSPACE_BYTES = 65536;
+
+/**
+ * Checks here only what Cuis could not answer: a request far over the limit would exceed the
+ * longest line it accepts. Cuis checks everything else.
+ */
+function refuseIfTooLarge(text: unknown): ToolCallResult | undefined {
+  if (typeof text !== 'string') {
+    return undefined;
+  }
+  const size = Buffer.byteLength(text.replace(/\r\n?/g, '\n'), 'utf8');
+  if (size <= MAX_WORKSPACE_BYTES) {
+    return undefined;
+  }
+  const message = `text is ${size} bytes; the limit is ${MAX_WORKSPACE_BYTES} bytes`;
+  return { content: [{ type: 'text', text: `text_too_large: ${message}` }], isError: true };
+}
 
 /** True if `err` is an `Error` carrying a `code` property, as thrown by `CuisClient`. */
 function hasErrorCode(err: unknown): err is Error & { code: string } {
@@ -147,9 +186,10 @@ function hasErrorCode(err: unknown): err is Error & { code: string } {
 }
 
 /**
- * Builds the MCP tool definitions: the 13 Cuis-forwarded tools, each wired to
+ * Builds the MCP tool definitions: the 15 Cuis-forwarded tools, each wired to
  * `client` via a shared handler that forwards `args` as `sendRequest` params and
- * maps any rejection to an MCP error result instead of throwing, followed by the
+ * maps any rejection to an MCP error result instead of throwing (`write_workspace` is
+ * never sent twice, and not sent at all if its text is too large), followed by the
  * host-side VM-source tools and the host-side `run_smalltalk` tool. `vmSource` overrides
  * the VM-source options (tests use a temp home); `runSmalltalk` overrides the run_smalltalk
  * options (Cuis home, injectable dependencies).
@@ -162,8 +202,13 @@ export function createTools(
   const forwarded = TOOL_METADATA.map((meta) => ({
     ...meta,
     handler: async (args: Record<string, unknown>): Promise<ToolCallResult> => {
+      const isWrite = meta.name === 'write_workspace';
+      const refusal = isWrite ? refuseIfTooLarge(args.text) : undefined;
+      if (refusal) {
+        return refusal;
+      }
       try {
-        const result = await client.sendRequest(meta.name, args);
+        const result = await client.sendRequest(meta.name, args, { resend: !isWrite });
         return { content: [{ type: 'text', text: JSON.stringify(result) }] };
       } catch (err) {
         if (hasErrorCode(err)) {
