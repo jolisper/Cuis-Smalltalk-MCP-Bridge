@@ -1,5 +1,10 @@
 import * as net from 'node:net';
-import { PROTOCOL_VERSION, type ErrorCode, type HandshakeResponse } from './protocol.js';
+import {
+  PROTOCOL_VERSION,
+  type ErrorCode,
+  type HandshakeResult,
+  type McpBridgeResponse,
+} from './protocol.js';
 
 export interface CuisClientOptions {
   host: string;
@@ -37,6 +42,27 @@ export class UnreachableError extends CuisClientError {
   }
 }
 
+/** The connection dropped while a request was waiting for its reply. */
+class ConnectionDroppedError extends UnreachableError {}
+
+export interface SendRequestOptions {
+  /** `false` for a request that must not reach Cuis twice, such as a write. Default `true`. */
+  resend?: boolean;
+}
+
+/** Parses a reply line, or answers `undefined` if it is not a response envelope. */
+function parseReply<T>(line: string): McpBridgeResponse<T> | undefined {
+  try {
+    const reply = JSON.parse(line) as McpBridgeResponse<T> | null;
+    if (reply?.ok === true || (reply?.ok === false && reply.error)) {
+      return reply;
+    }
+  } catch {
+    // Not JSON
+  }
+  return undefined;
+}
+
 interface PendingRequest {
   resolve: (value: unknown) => void;
   reject: (reason: unknown) => void;
@@ -48,8 +74,9 @@ interface PendingRequest {
  * Owns the lifecycle of a single connection to the Cuis-side `McpBridgeServer`:
  * establishing the connection and performing the version handshake, applying
  * connect/request timeouts, transparently reconnecting once if a request is sent
- * against a socket the server has since closed, and serializing concurrent
- * `sendRequest` calls so at most one request is ever in flight on the wire at a time.
+ * against a socket the server has since closed (without sending again a request that
+ * must not be resent), and serializing concurrent `sendRequest` calls so at most one
+ * request is ever in flight on the wire at a time.
  */
 export class CuisClient {
   private readonly host: string;
@@ -100,17 +127,21 @@ export class CuisClient {
    */
   private attachResponseHandler(socket: net.Socket): void {
     let buffer = '';
+    socket.setEncoding('utf8');
     socket.on('data', (chunk) => {
-      buffer += chunk.toString('utf8');
+      buffer += chunk;
       let newlineIndex: number;
       while ((newlineIndex = buffer.indexOf('\n')) !== -1) {
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
-        const response = JSON.parse(line) as
-          | { ok: true; result: unknown }
-          | { ok: false; error: { code: ErrorCode; message: string } };
+        const response = parseReply<unknown>(line);
         const currentPending = this.pending;
         this.pending = undefined;
+        if (!response) {
+          this.discardSocket();
+          currentPending?.reject(new UnreachableError('Unparseable reply from Cuis'));
+          return;
+        }
         if (response.ok) {
           currentPending?.resolve(response.result);
         } else {
@@ -118,6 +149,12 @@ export class CuisClient {
         }
       }
     });
+  }
+
+  /** Closes the connection, so that nothing it still brings is taken for another reply. */
+  private discardSocket(): void {
+    this.socket?.destroy();
+    this.socket = undefined;
   }
 
   async connect(): Promise<void> {
@@ -134,19 +171,23 @@ export class CuisClient {
       );
 
       let buffer = '';
-      const onHandshakeData = (chunk: Buffer): void => {
-        buffer += chunk.toString('utf8');
+      socket.setEncoding('utf8');
+      const onHandshakeData = (chunk: string): void => {
+        buffer += chunk;
         const newlineIndex = buffer.indexOf('\n');
         if (newlineIndex === -1) {
           return;
         }
         const line = buffer.slice(0, newlineIndex);
         buffer = buffer.slice(newlineIndex + 1);
-        const response = JSON.parse(line) as HandshakeResponse;
+        const response = parseReply<HandshakeResult>(line);
         const currentPending = this.pending;
         this.pending = undefined;
         socket.off('data', onHandshakeData);
-        if (response.ok === true) {
+        if (!response) {
+          socket.destroy();
+          currentPending?.reject(new UnreachableError('Unparseable reply from Cuis'));
+        } else if (response.ok) {
           this.socket = socket;
           this.attachResponseHandler(socket);
           currentPending?.resolve(response.result);
@@ -161,7 +202,7 @@ export class CuisClient {
       socket.on('data', onHandshakeData);
 
       socket.on('error', (err) => {
-        this.pending?.reject(new UnreachableError(err.message));
+        this.pending?.reject(new ConnectionDroppedError(err.message));
         this.pending = undefined;
       });
 
@@ -171,7 +212,7 @@ export class CuisClient {
           this.socket = undefined;
           const currentPending = this.pending;
           this.pending = undefined;
-          currentPending?.reject(new UnreachableError('Connection closed'));
+          currentPending?.reject(new ConnectionDroppedError('Connection closed'));
         }
       });
     });
@@ -182,7 +223,9 @@ export class CuisClient {
     // either confirming this.socket is set or awaiting a connect() that sets it.
     const socket = this.socket!;
     return new Promise<T>((resolve, reject) => {
-      this.armPending(this.requestTimeoutMs, 'Request timed out', resolve, reject);
+      this.armPending(this.requestTimeoutMs, 'Request timed out', resolve, reject, () =>
+        this.discardSocket(),
+      );
       socket.write(JSON.stringify({ op, params }) + '\n');
     });
   }
@@ -190,23 +233,35 @@ export class CuisClient {
   private async doSendRequestWithReconnect<T>(
     op: string,
     params: Record<string, unknown>,
+    resend: boolean,
   ): Promise<T> {
+    if (this.socket && (this.socket.destroyed || this.socket.readableEnded || !this.socket.writable)) {
+      this.discardSocket();
+    }
     if (!this.socket) {
       await this.connect();
     }
     try {
       return await this.doSendRequest<T>(op, params);
     } catch (err) {
-      if (this.socket) {
+      if (!resend && err instanceof UnreachableError) {
+        throw new UnreachableError(`${err.message}; the write may or may not have been applied`);
+      }
+      if (!(err instanceof ConnectionDroppedError)) {
         throw err;
       }
+      this.discardSocket();
       await this.connect();
       return await this.doSendRequest<T>(op, params);
     }
   }
 
-  async sendRequest<T>(op: string, params: Record<string, unknown>): Promise<T> {
-    const runner = (): Promise<T> => this.doSendRequestWithReconnect<T>(op, params);
+  async sendRequest<T>(
+    op: string,
+    params: Record<string, unknown>,
+    { resend = true }: SendRequestOptions = {},
+  ): Promise<T> {
+    const runner = (): Promise<T> => this.doSendRequestWithReconnect<T>(op, params, resend);
     const result = this.requestChain.then(runner, runner);
     this.requestChain = result.then(
       () => undefined,

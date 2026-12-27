@@ -10,16 +10,20 @@
  */
 
 /** The wire protocol version this bridge process is built against. */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
-/** The six error codes defined by the wire protocol, exact snake_case spelling. */
+/** The ten error codes defined by the wire protocol, exact snake_case spelling. */
 export type ErrorCode =
   | 'not_found'
   | 'invalid_request'
   | 'internal_error'
   | 'protocol_mismatch'
   | 'session_busy'
-  | 'unreachable';
+  | 'unreachable'
+  | 'stale_revision'
+  | 'text_too_large'
+  | 'ui_busy'
+  | 'no_ui';
 
 /** Generic error envelope shared by every operation, including the handshake. */
 export interface McpBridgeError {
@@ -125,6 +129,25 @@ export interface GetLoadedModulesResult {
   loaded: string[];
 }
 
+export interface ReadWorkspaceParams {}
+/** Everything but `open` is null when the shared workspace is not open. */
+export interface ReadWorkspaceResult {
+  open: boolean;
+  text: string | null;
+  revision: string | null;
+  selection: string | null;
+}
+
+export interface WriteWorkspaceParams {
+  text: string;
+  mode?: 'append' | 'replace';
+  revision?: string;
+}
+export interface WriteWorkspaceResult {
+  created: boolean;
+  revision: string | null;
+}
+
 // --- Generic request envelope and per-operation discriminated union --------------------
 
 /** Generic request envelope: any operation name paired with a params object. */
@@ -133,7 +156,7 @@ export interface McpBridgeRequest {
   params: Record<string, unknown>;
 }
 
-/** Discriminated union of the 13 read-only reflection operations' requests. */
+/** Discriminated union of the 15 operations' requests. */
 export type McpBridgeOperationRequest =
   | { op: 'list_categories'; params: ListCategoriesParams }
   | { op: 'list_classes'; params: ListClassesParams }
@@ -147,7 +170,9 @@ export type McpBridgeOperationRequest =
   | { op: 'get_vm_version'; params: GetVmVersionParams }
   | { op: 'get_platform_name'; params: GetPlatformNameParams }
   | { op: 'get_platform_subtype'; params: GetPlatformSubtypeParams }
-  | { op: 'get_loaded_modules'; params: GetLoadedModulesParams };
+  | { op: 'get_loaded_modules'; params: GetLoadedModulesParams }
+  | { op: 'read_workspace'; params: ReadWorkspaceParams }
+  | { op: 'write_workspace'; params: WriteWorkspaceParams };
 
 // --- Handshake --------------------------------------------------------------------------
 

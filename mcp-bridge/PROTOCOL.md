@@ -12,12 +12,14 @@ wire schema changes, this file is updated first, and both `PROTOCOL_VERSION` con
 bumped together by convention (there is no shared types file across Smalltalk and
 TypeScript, and no tooling enforces the bump — see "Protocol version" below).
 
-The live-image wire channel defined here exposes **read-only reflection only**. No operation
-defined here can define, compile, delete, or otherwise modify anything in the image, and no
-operation evaluates arbitrary code (functional-spec invariants 17, 18). This applies to the
-wire channel only: the bridge process also has host-side tools that never use it, including
-`run_smalltalk`, which evaluates code only in transient headless Cuis instances and never in
-or from the live image.
+The live-image wire channel defined here exposes read-only reflection plus one shared text
+window. The **only thing it can change in the image is the text of the shared workspace** (the
+"Agent Workspace" window, see `write_workspace`), and **nothing sent over the wire is ever
+executed**: no operation evaluates, compiles or files in what it receives, and none can
+define, delete, or otherwise modify a class, method, global or file. Text in the shared
+workspace runs only if the user evaluates it. This applies to the wire channel only: the
+bridge process also has host-side tools that never use it, including `run_smalltalk`, which
+evaluates code only in transient headless Cuis instances and never in or from the live image.
 
 ## Transport
 
@@ -32,7 +34,15 @@ or from the live image.
   exactly one JSON value, UTF-8 encoded, with no embedded literal newline, followed by a
   single `\n` byte. JSON string encoding already escapes `\n` and other control characters
   inside string values (e.g. multi-line method source in a `get_method_source` response), so
-  this framing is unambiguous.
+  this framing is unambiguous. A message may arrive in any number of TCP packets, and one
+  packet may hold several messages: the receiver splits on `\n` only.
+- **Encoding**: a request line that is not valid UTF-8 is answered with `invalid_request`. So is
+  a line whose text would contain U+FEFF (byte order mark), raw or as a `\ufeff` escape,
+  because Cuis would drop that character silently, or an unpaired surrogate, which is not
+  valid Unicode. The connection stays usable after any of these.
+- **Maximum request line**: 1 MiB (1,048,576 bytes). A longer unfinished line is answered with
+  `invalid_request` and the connection is closed. The largest text an operation accepts
+  (64 KB, see `write_workspace`) fits even with every byte JSON-escaped.
 - **Cardinality**: exactly one active TCP connection per server at a time (invariant 20; see
   "Concurrency and session semantics" below).
 - **Pattern**: strict request/response, not pipelined (invariant 19). The client sends one
@@ -45,7 +55,7 @@ or from the live image.
 A single integer constant, starting at:
 
 ```
-PROTOCOL_VERSION = 3
+PROTOCOL_VERSION = 4
 ```
 
 Both sides hold this constant (Cuis-side: a class-side constant on `McpBridgeServer` or a
@@ -64,7 +74,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake request** (bridge → Cuis, first line on the wire):
 
 ```json
-{"op": "handshake", "params": {"protocol_version": 3}}
+{"op": "handshake", "params": {"protocol_version": 4}}
 ```
 
 - `protocol_version` (integer, required): the `PROTOCOL_VERSION` the bridge process was
@@ -73,7 +83,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake response, version match** (Cuis → bridge):
 
 ```json
-{"ok": true, "result": {"protocol_version": 3}}
+{"ok": true, "result": {"protocol_version": 4}}
 ```
 
 - `protocol_version` (integer): the `PROTOCOL_VERSION` the Cuis-side package was loaded
@@ -82,7 +92,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake response, version mismatch** (Cuis → bridge):
 
 ```json
-{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 3, got 2"}}
+{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 3"}}
 ```
 
 - The `message` names both versions: the one the bridge sent (expected, from the client's
@@ -108,7 +118,7 @@ Every message after the handshake follows the same two shapes.
 {"op": "<operation_name>", "params": { ... }}
 ```
 
-- `op` (string, required): one of the 13 operation names below (or `handshake`, handshake
+- `op` (string, required): one of the 15 operation names below (or `handshake`, handshake
   only).
 - `params` (object, required, may be `{}`): the operation's parameters, as documented per
   operation below.
@@ -127,7 +137,7 @@ Every message after the handshake follows the same two shapes.
 {"ok": false, "error": {"code": "<error_code>", "message": "<human-readable text>"}}
 ```
 
-- `code` (string, required): one of the six error codes below — machine-readable, exact
+- `code` (string, required): one of the ten error codes below — machine-readable, exact
   snake_case spelling (invariant 8/9/22).
 - `message` (string, required): a human-readable description naming what went wrong.
 
@@ -143,8 +153,9 @@ answered with `invalid_request` (see below) and never crashes the connection loo
 
 ## Operations
 
-All 13 operations are read-only reflection calls; none accepts a value that names code to
-compile or evaluate.
+There are 15 operations. All but `read_workspace` and `write_workspace` are read-only
+reflection calls, and `write_workspace` changes only the text of the shared workspace. None
+accepts code to compile or evaluate.
 
 ### `list_categories`
 
@@ -338,9 +349,75 @@ when there is none).
 {"ok": true, "result": {"builtin": ["B2DPlugin (i)", "FilePlugin (i)"], "loaded": ["SocketPlugin (e)"]}}
 ```
 
+### `read_workspace`
+
+Returns the state of the shared workspace: the one "Agent Workspace" window that
+`write_workspace` opens. It is *open* while that window exists, even collapsed or behind other
+windows. The window is identified by itself, not by its title.
+
+- **Params**: `{}` (none; any params are ignored). There is no way to name another window.
+- **Success result**: an object with:
+  - `open` (boolean): whether the shared workspace is open. When `false`, the other three
+    fields are `null`.
+  - `text` (string or `null`): the whole text, including unsaved edits; `""` when open but
+    empty.
+  - `revision` (string or `null`): an opaque identifier of that text in that window. It stays the
+    same while the text does, and is needed to replace the text.
+  - `selection` (string or `null`): the text the user has selected, `null` when nothing is.
+- `text` and `selection` are plain source in the form Cuis saves a workspace to a file: the
+  editor's arrow characters come back as `:=` and `^`. Lines end in `\n`.
+- **Errors**: `text_too_large` if the text exceeds 64 KB; `ui_busy`; `no_ui`. Reading never
+  opens the window or changes anything.
+
+```json
+{"op": "read_workspace", "params": {}}
+{"ok": true, "result": {"open": true, "text": "x := 3 + 4", "revision": "5c1e0f-2a94b7", "selection": null}}
+```
+
+```json
+{"op": "read_workspace", "params": {}}
+{"ok": true, "result": {"open": false, "text": null, "revision": null, "selection": null}}
+```
+
+### `write_workspace`
+
+- **Params**:
+  - `text` (string, required): the text to write. CRLF and CR are stored as `\n`. It is never
+    evaluated.
+  - `mode` (string, optional): `"append"` (default) or `"replace"`.
+  - `revision` (string, optional): for `replace` only, the revision of the text to be replaced.
+- **Append** adds `text` at the end, first inserting one newline if the existing text is not
+  empty and does not end with one. It needs no revision.
+- **Replace** substitutes the whole text, which may be `""`. If the shared workspace is open,
+  `revision` must match its current text; if it is not open, `revision` must be omitted.
+- When the shared workspace is not open, a successful write opens it.
+- **Success result**: an object with:
+  - `created` (boolean): whether this write opened the window.
+  - `revision` (string or `null`): the revision of the resulting text, after a `replace` or a
+    write that opened the window. `null` after an append to an open workspace, whose text may
+    contain edits the client has not seen.
+- **Size limit**: the resulting text, in the form `read_workspace` returns it, may take at most
+  65,536 bytes of UTF-8.
+- **Errors**: `invalid_request` if `text` is missing or not a string, `text` is empty on append,
+  `mode` is anything else, `revision` is present but not a string (`null` included), or
+  `revision` is sent with append; `stale_revision`; `text_too_large`; `ui_busy`; `no_ui`. On any
+  of these the write was not applied and will not be applied later.
+- **Never resent**: the client sends a write at most once. If the connection drops or times out
+  after sending, it reports `unreachable` and says the outcome is unknown.
+
+```json
+{"op": "write_workspace", "params": {"text": "Transcript show: 'hi'", "mode": "append"}}
+{"ok": true, "result": {"created": false, "revision": null}}
+```
+
+```json
+{"op": "write_workspace", "params": {"text": "x := 5", "mode": "replace", "revision": "5c1e0f-2a94b7"}}
+{"ok": true, "result": {"created": false, "revision": "5c1e0f-81d03c"}}
+```
+
 ## Error codes
 
-Exactly six codes, `snake_case`, spelled exactly as follows. Every error response uses the
+Exactly ten codes, `snake_case`, spelled exactly as follows. Every error response uses the
 generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`) shown above.
 
 ### `not_found`
@@ -385,7 +462,7 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
   mismatch itself before sending any further request. Always names both versions.
 - **Example**:
   ```json
-  {"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 3, got 2"}}
+  {"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 3"}}
   ```
 
 ### `session_busy`
@@ -404,6 +481,44 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
   version has been negotiated. It is still framed as one NDJSON line using the standard
   error envelope, so the bridge's parser needs no special case.
 
+### `stale_revision`
+
+- **When**: a `write_workspace` replace names a revision that is not the current one, names none
+  while the shared workspace is open, or names one while it is not open. Nothing was changed.
+  The client should call `read_workspace` again.
+- **Example**:
+  ```json
+  {"ok": false, "error": {"code": "stale_revision", "message": "the shared workspace changed since that revision was read; call read_workspace again"}}
+  ```
+
+### `text_too_large`
+
+- **When**: the shared workspace holds, or a write would leave it holding, more than 64 KB. The
+  message gives the actual size and the limit; text is never truncated. The bridge process
+  also answers this itself when the `text` it is asked to write is over the limit on its own.
+- **Example**:
+  ```json
+  {"ok": false, "error": {"code": "text_too_large", "message": "text is 65537 bytes; the limit is 65536 bytes"}}
+  ```
+
+### `ui_busy`
+
+- **When**: the image's user interface could not serve a workspace request within 3 seconds,
+  for example because a dialog is open or a long Do-it is running. The request was cancelled.
+- **Example**:
+  ```json
+  {"ok": false, "error": {"code": "ui_busy", "message": "the Cuis user interface did not respond within 3 seconds; nothing was done"}}
+  ```
+
+### `no_ui`
+
+- **When**: a workspace operation reaches an image with no visible user interface, for example
+  one started headless.
+- **Example**:
+  ```json
+  {"ok": false, "error": {"code": "no_ui", "message": "this image has no visible user interface"}}
+  ```
+
 ### `unreachable`
 
 - **When**: emitted by the **bridge process only** (never by the Cuis side, which by
@@ -411,7 +526,11 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
   reached at all: server not started, image not running, port closed (invariant 12), a
   connect or per-request timeout elapses, or a reconnect attempt after a mid-session
   disconnect also fails (invariant 13). Surfaced to Claude Code as the MCP tool error result
-  for every tool call made in this state, never as an indefinite hang.
+  for every tool call made in this state, never as an indefinite hang. After a per-request
+  timeout the bridge closes the connection, so a late reply cannot be taken for the answer to
+  the next request. A reply that is not valid JSON is handled the same way. For
+  `write_workspace`, once the request was sent, the message says that the write may or may not
+  have been applied, and the bridge does not resend it.
 - **Example** (constructed by `src/tools.ts`, not received over the wire):
   ```json
   {"ok": false, "error": {"code": "unreachable", "message": "could not connect to Cuis-side server at 127.0.0.1:6789: connection refused"}}
@@ -435,6 +554,10 @@ requirements; this section only restates how they map onto the wire protocol abo
   (invariant 21). A clean disconnect (TCP close) frees the session immediately, without
   waiting for the timeout. The exact timeout duration is a Cuis-side implementation detail,
   not part of this wire protocol, and is not itself communicated over the wire.
-- **No cancellation**: once a request is sent, it cannot be cancelled; every operation in
-  this document is expected to complete quickly (invariant 23). There is no cancel message
-  in this protocol.
+- **No cancellation**: once a request is sent, the client cannot cancel it; there is no cancel
+  message in this protocol. Reflection operations are expected to complete quickly
+  (invariant 23). The two workspace operations wait for the user interface for at most 3
+  seconds, below the bridge's 5-second request timeout, and the server then cancels them
+  itself and answers `ui_busy`.
+- **Outlives the session**: the shared workspace belongs to the image. It stays, with its text,
+  when a connection ends or the server stops.

@@ -218,6 +218,93 @@ describe('createTools', () => {
     expect(result.content[0].text.startsWith('unreachable:')).toBe(true);
   });
 
+  describe('shared workspace tools', () => {
+    const LIMIT = 65536;
+
+    function workspaceTools(sendRequest = vi.fn(async (): Promise<unknown> => 'done')) {
+      const tools = createTools({ sendRequest } as unknown as CuisClient);
+      const named = (name: string) => tools.find((tool) => tool.name === name)!;
+      return { sendRequest, read: named('read_workspace'), write: named('write_workspace') };
+    }
+
+    it('read_workspace forwards the request and answers the result', async () => {
+      const state = { open: true, text: 'x := 3', revision: 'r1', selection: null };
+      const { read, sendRequest } = workspaceTools(vi.fn(async (): Promise<unknown> => state));
+      expect(await read.handler({})).toEqual({
+        content: [{ type: 'text', text: JSON.stringify(state) }],
+      });
+      expect(sendRequest).toHaveBeenCalledWith('read_workspace', {}, { resend: true });
+      expect(read.inputSchema).toEqual({ type: 'object', properties: {} });
+    });
+
+    it('write_workspace forwards its arguments unchanged and is never resent', async () => {
+      const { write, sendRequest } = workspaceTools();
+      const args = { text: 'a\r\nb', mode: 'replace', revision: 'r1' };
+      await write.handler(args);
+      expect(sendRequest).toHaveBeenCalledWith('write_workspace', args, { resend: false });
+      expect(write.inputSchema).toEqual({
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          mode: { type: 'string', enum: ['append', 'replace'] },
+          revision: { type: 'string' },
+        },
+        required: ['text'],
+      });
+    });
+
+    it('leaves the validation of the arguments to Cuis', async () => {
+      const { write, sendRequest } = workspaceTools();
+      await write.handler({ text: 3 });
+      await write.handler({});
+      expect(sendRequest).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['one byte characters', 'a'.repeat(LIMIT + 1), LIMIT + 1],
+      ['characters of several bytes', 'a' + '😀'.repeat(LIMIT / 4), LIMIT + 1],
+    ])('refuses a text over the limit without sending it: %s', async (_, text, size) => {
+      const { write, sendRequest } = workspaceTools();
+      expect(await write.handler({ text })).toEqual({
+        content: [
+          { type: 'text', text: `text_too_large: text is ${size} bytes; the limit is 65536 bytes` },
+        ],
+        isError: true,
+      });
+      expect(sendRequest).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['ASCII', 'a'.repeat(LIMIT)],
+      ['CRLF that become newlines', '\r\n'.repeat(LIMIT)],
+    ])('sends a text that takes exactly the limit: %s', async (_, text) => {
+      const { write, sendRequest } = workspaceTools();
+      await write.handler({ text });
+      expect(sendRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['stale_revision', 'text_too_large', 'ui_busy', 'no_ui', 'protocol_mismatch'])(
+      'answers %s from Cuis as an MCP error',
+      async (code) => {
+        const { read, write } = workspaceTools(
+          vi.fn(async (): Promise<unknown> => {
+            throw Object.assign(new Error('the reason'), { code });
+          }),
+        );
+        const expected = { content: [{ type: 'text', text: `${code}: the reason` }], isError: true };
+        expect(await read.handler({})).toEqual(expected);
+        expect(await write.handler({ text: 'a' })).toEqual(expected);
+      },
+    );
+
+    it('the descriptions say that text is not run and that replacing needs a fresh revision', () => {
+      const { write } = workspaceTools();
+      expect(write.description).toContain('never run');
+      expect(write.description).toContain('only the user can evaluate it');
+      expect(write.description).toContain('read_workspace just before');
+    });
+  });
+
   describe('with vm source options', () => {
     let h: Harness;
 
@@ -259,6 +346,8 @@ describe('createTools', () => {
         'get_platform_name',
         'get_platform_subtype',
         'get_loaded_modules',
+        'read_workspace',
+        'write_workspace',
         'setup_vm_mirror',
         'get_vm_source',
         'run_smalltalk',
