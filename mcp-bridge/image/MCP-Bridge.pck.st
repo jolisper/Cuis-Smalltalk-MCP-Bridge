@@ -1,6 +1,6 @@
 'From Cuis7.8 [latest update: #7959] on 3 September 2026 at 8:55:58 pm'!
 'Description '!
-!provides: 'MCP-Bridge' 1 3!
+!provides: 'MCP-Bridge' 1 4!
 !requires: 'Cuis-Base' 60 5557 nil!
 !requires: 'JSON' 1 29 nil!
 !requires: 'Network-Kernel' 1 12 nil!
@@ -43,6 +43,26 @@ Object subclass: #McpBridgeSharedWorkspace
 McpBridgeSharedWorkspace class
 	instanceVariableNames: 'window revisionKey'!
 
+!classDefinition: #McpBridgeUIState category: #'MCP-Bridge'!
+Object subclass: #McpBridgeUIState
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'MCP-Bridge'!
+!classDefinition: 'McpBridgeUIState class' category: #'MCP-Bridge'!
+McpBridgeUIState class
+	instanceVariableNames: 'chosenLevel windowIds frameIds lastId'!
+
+!classDefinition: #McpBridgeUISnapshot category: #'MCP-Bridge'!
+Object subclass: #McpBridgeUISnapshot
+	instanceVariableNames: 'level world windows texts'
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'MCP-Bridge'!
+!classDefinition: 'McpBridgeUISnapshot class' category: #'MCP-Bridge'!
+McpBridgeUISnapshot class
+	instanceVariableNames: ''!
+
 !McpBridgeServer commentStamp: 'jlp 3/Sep/2026 20:55:58' prior: 0!
 I am a single-session, loopback-only, polling-based TCP server. I accept at most one active connection at a time, on 127.0.0.1 only; a second connection attempt while one is already active is rejected with a "session_busy" error and closed. An inactive active connection is freed after `inactivityTimeoutSeconds` of silence, so a subsequent connection attempt can take its place.
 
@@ -51,7 +71,7 @@ My class-side `pollLoop` process periodically checks the active connection's ina
 Send `verbose: true` (before or after `startOn:`) to have connection/request activity — accepted and rejected connections, inactivity-driven cleanup, and each request's op and params — logged via `Transcript log:`. Off by default. Millisecond-precision timestamps and the logging Process' identity only appear on each entry if `Transcript logToFile:`/`logToStdout:` is also enabled (see `Transcript` class comment); without those, entries still show live in the Transcript window, just untimestamped.!
 
 !McpBridgeConnection commentStamp: 'jlp 3/Sep/2026 23:55:00' prior: 0!
-I own the request loop for one accepted socket. I read each request line, decode it with `Json`, and dispatch it by its `op` name to a handler method: `handshake`, VM/platform operations (`get_vm_version`, `get_platform_name`, `get_platform_subtype`, `get_loaded_modules`), plus reflection operations (`list_categories`, `list_classes`, `list_protocols`, `list_methods`, `get_method_source`, `get_class_definition`, `get_class_comment`, `list_implementors_of`, `list_senders_of`) that query the running image's class/method organization, and the shared workspace operations (`read_workspace`, `write_workspace`), which `McpBridgeSharedWorkspace` carries out in the UI process. Each handler replies with a success or error envelope. I run my request loop in my own forked `Process`.!
+I own the request loop for one accepted socket. I read each request line, decode it with `Json`, and dispatch it by its `op` name to a handler method: `handshake`, VM/platform operations (`get_vm_version`, `get_platform_name`, `get_platform_subtype`, `get_loaded_modules`), plus reflection operations (`list_categories`, `list_classes`, `list_protocols`, `list_methods`, `get_method_source`, `get_class_definition`, `get_class_comment`, `list_implementors_of`, `list_senders_of`) that query the running image's class/method organization, the shared workspace operations (`read_workspace`, `write_workspace`), which `McpBridgeSharedWorkspace` carries out in the UI process, and `get_ui_state`, a snapshot of the user interface that `McpBridgeUISnapshot` takes there up to the level the user set in `McpBridgeUIState`. Each handler replies with a success or error envelope. I run my request loop in my own forked `Process`.!
 
 !McpBridgeSharedWorkspace commentStamp: 'claude 26/Dec/2026 12:00:00' prior: 0!
 I am the one "Agent Workspace" window through which the user and an AI assistant exchange code. I only read and write its text; only the user evaluates it. I know nothing about sockets or JSON.
@@ -62,13 +82,27 @@ A revision identifies the text at one moment. It is a hash with a key of the win
 
 Operations answer through one of two blocks: `answerBlock`, with a dictionary, or `refusalBlock`, with an error code and a message, in which case nothing changed. A write calls `answerBlock` as soon as the text has changed and refreshes the window afterwards, because highlighting a large text takes seconds.!
 
+!McpBridgeUIState commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+I hold what only the user decides: how much of the user interface the AI assistant may see, as one level of an ordered scale. Only the user changes it, from the World menu; no request does. I also give the windows and debugger frames a snapshot lists their identifiers.
+
+My class side keeps the level, so it outlives connections and is saved with the image. I store the name of the level chosen, or nil if the user never chose one, which means the highest level I know. A later package adds levels by appending to `levels`.
+
+Identifiers are kept in registries that do not keep their objects alive. They come from one counter started from the clock, so one is never given to another object while the image runs.!
+
+!McpBridgeUISnapshot commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+I describe the user interface at one moment, up to a visibility level: its windows, the focus, what each tool points at and the text of its panes. I am made in the UI process for one request and answer through the same blocks as McpBridgeSharedWorkspace. I know nothing about sockets.
+
+I only read. I send messages to windows, panes and tool models, as the UI does when it draws them, and read the variables of the tools instead of the accessors that would change them. I never send a message to an object a tool shows (an inspected object, a receiver, an argument, an exception): class names come from mirror primitives. No level includes a value of such an object.
+
+The fields of a level higher than mine are absent from what I answer, not null.!
+
 !McpBridgeConnection class methodsFor: 'instance creation' stamp: 'jlp 3/Sep/2026 20:55:58'!
 on: aSocket
 	^ self new setSocket: aSocket! !
 
 !McpBridgeConnection class methodsFor: 'accessing' stamp: 'jlp 3/Sep/2026 20:55:58'!
 protocolVersion
-	^ 4! !
+	^ 5! !
 
 !McpBridgeConnection methodsFor: 'private' stamp: 'jlp 3/Sep/2026 20:55:58'!
 setSocket: aSocket
@@ -233,9 +267,11 @@ logRequest: request
 
 !McpBridgeConnection methodsFor: 'private' stamp: 'claude 26/Dec/2026 12:00:00'!
 descriptionForLogOf: request
-	"The text of the shared workspace is the user's, so it is never logged"
+	"The text of the shared workspace is the user's, so it is never logged. Neither are the params of
+	get_ui_state, which takes none."
 	| op params text |
 	op := request at: 'op' ifAbsent: [nil].
+	op = 'get_ui_state' ifTrue: [ ^ 'request: ', op ].
 	(#('read_workspace' 'write_workspace') includes: op) ifTrue: [
 		text := self paramNamed: 'text' from: request.
 		^ 'request: ', op, ((text isKindOf: CharacterSequence)
@@ -263,6 +299,7 @@ operationHandlers
 		at: 'list_senders_of' put: #handleListSendersOf:;
 		at: 'read_workspace' put: #handleReadWorkspace:;
 		at: 'write_workspace' put: #handleWriteWorkspace:;
+		at: 'get_ui_state' put: #handleGetUiState:;
 		yourself! !
 
 !McpBridgeConnection methodsFor: 'private' stamp: 'jlp 3/Sep/2026 20:55:58'!
@@ -404,6 +441,15 @@ handleWriteWorkspace: request
 		mode = 'append'
 			ifTrue: [ McpBridgeSharedWorkspace append: text answering: answer refusing: refuse ]
 			ifFalse: [ McpBridgeSharedWorkspace replaceWith: text revision: revision answering: answer refusing: refuse ]]! !
+
+!McpBridgeConnection methodsFor: 'private' stamp: 'claude 27/Dec/2026 12:00:00'!
+handleGetUiState: request
+	"Its params are ignored: none changes the level, which only the user sets in the image. When
+	sharing is off, answer at once, without the UI. The snapshot reads the level again, as the user
+	may have changed it while the request was waiting."
+	McpBridgeUIState level = 'off' ifTrue: [ ^ self sendSuccess: McpBridgeUISnapshot offResult ].
+	self serveInUI: [ :answer :refuse |
+		McpBridgeUISnapshot takeAnswering: answer refusing: refuse ]! !
 
 !McpBridgeConnection methodsFor: 'private' stamp: 'claude 26/Dec/2026 12:00:00'!
 problemWithWriteOf: text mode: mode revision: revision hasRevision: hasRevision
@@ -925,3 +971,695 @@ pane
 !McpBridgeSharedWorkspace class methodsFor: 'private - window' stamp: 'claude 26/Dec/2026 12:00:00'!
 editor
 	^ self pane innerTextMorph editor! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+levels
+	"Lowest first. Each level includes those before it."
+	^ #('off' 'layout' 'context' 'text')! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+level
+	"The level in effect: the one the user chose, or else the highest"
+	(chosenLevel notNil and: [ self levels includes: chosenLevel ]) ifTrue: [ ^ chosenLevel ].
+	^ self levels last! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+level: aLevel includes: aName
+	^ (self levels indexOf: aLevel) >= (self levels indexOf: aName)! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+chosenLevel
+	^ chosenLevel! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+chooseLevel: aName
+	"Only the user does this, from the World menu"
+	chosenLevel := aName! !
+
+!McpBridgeUIState class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+descriptionOf: aLevel
+	aLevel = 'off' ifTrue: [ ^ 'off: the assistant sees nothing of the user interface' ].
+	aLevel = 'layout' ifTrue: [ ^ 'layout: adds the windows, their order and the focus' ].
+	aLevel = 'context' ifTrue: [ ^ 'context: adds what each tool shows (class, method, error, stack) and the selection' ].
+	aLevel = 'text' ifTrue: [ ^ 'text: adds the text of every pane, unsaved edits included' ].
+	^ aLevel! !
+
+!McpBridgeUIState class methodsFor: 'menu' stamp: 'claude 27/Dec/2026 12:00:00'!
+worldMenuOptions
+	^ {{
+		#itemGroup -> 20.
+		#itemOrder -> 40.
+		#label -> ('Agent visibility: ', self level).
+		#object -> McpBridgeUIState.
+		#selector -> #offerLevelMenu.
+		#icon -> #displayIcon.
+		#balloonText -> 'Choose how much of the user interface the AI assistant can see'.
+	} asDictionary}! !
+
+!McpBridgeUIState class methodsFor: 'menu' stamp: 'claude 27/Dec/2026 12:00:00'!
+offerLevelMenu
+	self levelMenu popUpInWorld! !
+
+!McpBridgeUIState class methodsFor: 'menu' stamp: 'claude 27/Dec/2026 12:00:00'!
+levelMenu
+	| menu |
+	menu := MenuMorph entitled: 'Agent visibility'.
+	self levels do: [ :each |
+		menu
+			add: (each = self level ifTrue: [ '<on>' ] ifFalse: [ '<off>' ]), (self descriptionOf: each)
+			target: self
+			action: #chooseLevel:
+			argument: each ].
+	^ menu! !
+
+!McpBridgeUIState class methodsFor: 'ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+windowIdFor: aWindow
+	windowIds ifNil: [ windowIds := EphemeronIdentityDictionary new ].
+	^ self idFor: aWindow in: windowIds prefix: 'w'! !
+
+!McpBridgeUIState class methodsFor: 'ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+frameIdFor: aContext
+	frameIds ifNil: [ frameIds := EphemeronIdentityDictionary new ].
+	^ self idFor: aContext in: frameIds prefix: 'f'! !
+
+!McpBridgeUIState class methodsFor: 'ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+idFor: anObject in: aRegistry prefix: aString
+	^ aRegistry at: anObject ifAbsentPut: [ aString, self nextId printString ]! !
+
+!McpBridgeUIState class methodsFor: 'ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+nextId
+	"Starting from the clock keeps ids apart from those given before the counter was lost"
+	lastId := (lastId ifNil: [ Time primUtcMicrosecondClock ]) + 1.
+	^ lastId! !
+
+!McpBridgeUISnapshot class methodsFor: 'taking' stamp: 'claude 27/Dec/2026 12:00:00'!
+takeAnswering: answerBlock refusing: refusalBlock
+	"In the UI process, at the level in effect now"
+	^ self takeAt: McpBridgeUIState level in: UISupervisor ui answering: answerBlock refusing: refusalBlock! !
+
+!McpBridgeUISnapshot class methodsFor: 'taking' stamp: 'claude 27/Dec/2026 12:00:00'!
+takeAt: aLevel in: aWorld answering: answerBlock refusing: refusalBlock
+	aLevel = 'off' ifTrue: [ ^ answerBlock value: self offResult ].
+	^ (self new setLevel: aLevel world: aWorld) answerTo: answerBlock refusing: refusalBlock! !
+
+!McpBridgeUISnapshot class methodsFor: 'taking' stamp: 'claude 27/Dec/2026 12:00:00'!
+offResult
+	^ OrderedDictionary new
+		at: 'level' put: 'off';
+		at: 'levels' put: McpBridgeUIState levels asArray;
+		at: 'message' put: 'The user has turned UI sharing off. ''layout'' is the lowest level that shows windows. Only the user can change the level, from the World menu of the image (Agent visibility).';
+		yourself! !
+
+!McpBridgeUISnapshot methodsFor: 'initialization' stamp: 'claude 27/Dec/2026 12:00:00'!
+setLevel: aLevel world: aWorld
+	level := aLevel.
+	world := aWorld.
+	windows := SystemWindow windowsIn: aWorld satisfying: [ :each | true ].
+	texts := OrderedCollection new! !
+
+!McpBridgeUISnapshot methodsFor: 'answering' stamp: 'claude 27/Dec/2026 12:00:00'!
+answerTo: answerBlock refusing: refusalBlock
+	| result |
+	result := self result.
+	(self fit: result refusing: refusalBlock) ifTrue: [ answerBlock value: result ]! !
+
+!McpBridgeUISnapshot methodsFor: 'answering' stamp: 'claude 27/Dec/2026 12:00:00'!
+result
+	| result |
+	result := OrderedDictionary new
+		at: 'level' put: level;
+		at: 'levels' put: McpBridgeUIState levels asArray;
+		at: 'windows' put: (windows collect: [ :each | self entryFor: each ]) asArray;
+		at: 'active_window' put: self activeWindowId;
+		at: 'focus' put: self focus;
+		yourself.
+	(self includes: 'context') ifTrue: [ | source |
+		source := self selectionSource.
+		result
+			at: 'selection' put: (source ifNotNil: [ self selectionIn: source third ]);
+			at: 'selection_from' put: (source ifNotNil: [
+				OrderedDictionary new
+					at: 'window' put: (McpBridgeUIState windowIdFor: source first);
+					at: 'pane' put: source second;
+					yourself ]);
+			at: 'truncated' put: false ].
+	^ result! !
+
+!McpBridgeUISnapshot methodsFor: 'answering' stamp: 'claude 27/Dec/2026 12:00:00'!
+includes: aLevel
+	^ McpBridgeUIState level: level includes: aLevel! !
+
+!McpBridgeUISnapshot methodsFor: 'windows' stamp: 'claude 27/Dec/2026 12:00:00'!
+entryFor: aWindow
+	| entry kind |
+	kind := self kindOf: aWindow.
+	entry := OrderedDictionary new
+		at: 'id' put: (McpBridgeUIState windowIdFor: aWindow);
+		at: 'title' put: (aWindow label ifNil: [ '' ]) asString;
+		at: 'kind' put: kind;
+		at: 'window_class' put: (self nameOf: (self classOf: aWindow));
+		at: 'collapsed' put: aWindow visible not;
+		yourself.
+	kind = 'Debugger' ifTrue: [ entry at: 'notifier' put: (self isNotifier: aWindow) ].
+	kind = 'Workspace' ifTrue: [ entry at: 'agent_workspace' put: (McpBridgeSharedWorkspace isSharedWindow: aWindow) ].
+	(self includes: 'context') ifTrue: [ self addDetailsOf: aWindow kind: kind to: entry ].
+	^ entry! !
+
+!McpBridgeUISnapshot methodsFor: 'windows' stamp: 'claude 27/Dec/2026 12:00:00'!
+addDetailsOf: aWindow kind: kind to: entry
+	"The fields above layout, all or none"
+	| details textCount |
+	details := OrderedDictionary new.
+	textCount := texts size.
+	[
+		kind = 'Browser' ifTrue: [ self addBrowserContextOf: aWindow to: details ].
+		kind = 'Debugger' ifTrue: [ self addDebuggerContextOf: aWindow to: details ].
+		kind = 'Inspector' ifTrue: [ self addInspectorContextOf: aWindow to: details ].
+		details at: 'panes' put: (self paneEntriesOf: aWindow kind: kind)
+	] on: Error do: [ :ex |
+		texts removeLast: texts size - textCount.
+		^ entry at: 'unreadable' put: true ].
+	details associationsDo: [ :each | entry add: each ]! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+addBrowserContextOf: aWindow to: details
+	| model reference class |
+	model := aWindow model.
+	(model isKindOf: MethodSet)
+		ifTrue: [
+			reference := model instVarNamed: 'selectedMessage'.
+			details
+				at: 'category' put: nil;
+				at: 'class' put: (reference ifNotNil: [ reference classSymbol asString ]);
+				at: 'side' put: (reference ifNotNil: [ self sideNamed: reference classIsMeta ]);
+				at: 'protocol' put: nil;
+				at: 'selector' put: (reference ifNotNil: [ reference methodSymbol asString ]) ]
+		ifFalse: [
+			class := model instVarNamed: 'selectedClassName'.
+			details
+				at: 'category' put: (self stringOrNil: (model instVarNamed: 'selectedSystemCategory'));
+				at: 'class' put: (self stringOrNil: class);
+				at: 'side' put: (class ifNotNil: [ self sideNamed: (model instVarNamed: 'metaClassIndicated') == true ]);
+				at: 'protocol' put: (self stringOrNil: (model instVarNamed: 'selectedMessageCategory'));
+				at: 'selector' put: (self stringOrNil: (model instVarNamed: 'selectedMessage')) ].
+	details at: 'unaccepted_edits' put: (self hasUnacceptedEdits: (aWindow instVarNamed: 'codePane'))! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+addDebuggerContextOf: aWindow to: details
+	"The stack as the debugger lists it, from its variables: its print strings would message the receivers"
+	| debugger stack listed index |
+	debugger := aWindow model.
+	stack := (debugger instVarNamed: 'contextStack') ifNil: [ #() ].
+	listed := stack first: (stack size min: self maxFrames).
+	index := debugger instVarNamed: 'contextStackIndex'.
+	details
+		at: 'error' put: (self errorShownBy: aWindow);
+		at: 'frames' put: (listed asArray withIndexCollect: [ :each :i | self frame: each index: i ]);
+		at: 'more_frames' put: (stack size > listed size or: [ listed notEmpty and: [ listed last sender notNil ]]);
+		at: 'selected_frame' put: ((index isNil or: [ index = 0 ]) ifFalse: [ index ]);
+		at: 'unaccepted_edits' put: ((self isNotifier: aWindow) not and: [
+			self hasUnacceptedEdits: (aWindow instVarNamed: 'codePane') ])! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+maxFrames
+	^ 100! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+errorShownBy: aWindow
+	"The debugger shows why it opened in its title. Debugger>>openFullAt: gives it the generic one."
+	| label |
+	label := aWindow label.
+	(label isNil or: [ label = 'Debugger' ]) ifTrue: [ ^ nil ].
+	^ label asString! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+frame: aContext index: anInteger
+	"As ContextPart>>methodClass and ContextPart>>selector find them"
+	| method class selector |
+	method := aContext method.
+	class := method methodClass ifNil: [ self classOf: aContext receiver ].
+	selector := (method selector ifNil: [ method defaultSelector ]) asString.
+	^ OrderedDictionary new
+		at: 'index' put: anInteger;
+		at: 'id' put: (McpBridgeUIState frameIdFor: aContext);
+		at: 'method' put: (self nameOf: class), '>>', selector;
+		at: 'class' put: (self plainNameOf: class);
+		at: 'side' put: (self sideNamed: (self isMeta: class));
+		at: 'selector' put: selector;
+		at: 'receiver_class' put: (self nameOf: (self classOf: aContext receiver));
+		at: 'block' put: aContext closure notNil;
+		yourself! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+addInspectorContextOf: aWindow to: details
+	details
+		at: 'object_class' put: (self nameOf: (self classOf: (aWindow model instVarNamed: 'object')));
+		at: 'selected_field' put: (self selectedItemOf: ((self panesOf: aWindow) at: 'fields' ifAbsent: [ nil ]))! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectedItemOf: aList
+	"As the list shows it, without asking its model again"
+	| row items |
+	aList ifNil: [ ^ nil ].
+	row := aList scroller selectedRow.
+	items := aList instVarNamed: 'list'.
+	(row isNil or: [ items isNil or: [ (row between: 1 and: items size) not ]]) ifTrue: [ ^ nil ].
+	^ (items at: row) asString! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+hasUnacceptedEdits: aTextModelMorph
+	aTextModelMorph ifNil: [ ^ false ].
+	^ (aTextModelMorph scroller instVarNamed: 'hasUnacceptedEdits') == true! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+sideNamed: isMeta
+	^ isMeta ifTrue: [ 'class' ] ifFalse: [ 'instance' ]! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+stringOrNil: aStringOrSymbol
+	^ aStringOrSymbol ifNotNil: [ aStringOrSymbol asString ]! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectionSource
+	"Where the top-level selection comes from, as { window. pane name. pane }, or nil. With a focus in a
+	listed window, its focused text pane. Without one, the first pane of the active window that has a
+	selection: with focusFollowsMouse the hand drops the focus when the pointer leaves the pane, and
+	its editor keeps the selection."
+	| focused window |
+	^ [
+		focused := world activeHand ifNotNil: [ :hand | hand instVarNamed: 'keyboardFocus' ].
+		window := focused ifNotNil: [ focused owningWindow ].
+		(windows identityIncludes: window)
+			ifTrue: [ self selectionSourceFocusedOn: focused in: window ]
+			ifFalse: [ self selectionSourceIn: SystemWindow topWindow ]
+	] on: Error do: [ :ex | ex return: nil ]! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectionSourceFocusedOn: aMorph in: aWindow
+	"The focused pane, unless it shows a value"
+	| pane name |
+	(aMorph isKindOf: InnerTextMorph) ifFalse: [ ^ nil ].
+	pane := self paneHolding: aMorph in: aWindow.
+	(self hasSelection: pane) ifFalse: [ ^ nil ].
+	name := (self panesOf: aWindow) keyAtIdentityValue: pane ifAbsent: [ nil ].
+	(self valuePaneNames includes: name) ifTrue: [ ^ nil ].
+	^ { aWindow. name. pane }! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectionSourceIn: aWindow
+	"The first of its text panes, in the order they are listed, that has a selection"
+	(windows identityIncludes: aWindow) ifFalse: [ ^ nil ].
+	(self textPanesNamedIn: aWindow kind: (self kindOf: aWindow)) do: [ :each |
+		(self hasSelection: each value) ifTrue: [ ^ { aWindow. each key. each value } ]].
+	^ nil! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+hasSelection: aPane
+	"From the editor the pane has: InnerTextMorph>>editor would install one"
+	| editor |
+	(aPane isKindOf: TextModelMorph) ifFalse: [ ^ false ].
+	editor := aPane scroller instVarNamed: 'editor'.
+	^ editor notNil and: [ editor hasSelection ]! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectionIn: aPane
+	"The text selected in a text pane, whether or not it has the focus, or nil. A bare cursor is no selection."
+	| editor |
+	(self hasSelection: aPane) ifFalse: [ ^ nil ].
+	editor := aPane scroller instVarNamed: 'editor'.
+	^ self textFrom: ((self contentsOf: aPane) copyFrom: editor startIndex to: editor stopIndex - 1) keepingEnd: false! !
+
+!McpBridgeUISnapshot methodsFor: 'context' stamp: 'claude 27/Dec/2026 12:00:00'!
+valuePaneNames
+	"Panes that show the value of an object, never read"
+	^ #('value' 'receiver_value' 'context_value')! !
+
+!McpBridgeUISnapshot methodsFor: 'texts' stamp: 'claude 27/Dec/2026 12:00:00'!
+contentsOf: aTextModelMorph
+	"The text it shows. PluggableTextModel>>actualContents would fetch it again when nil."
+	^ (aTextModelMorph model instVarNamed: 'actualContents') ifNil: [ '' ]! !
+
+!McpBridgeUISnapshot methodsFor: 'texts' stamp: 'claude 27/Dec/2026 12:00:00'!
+textFrom: aStringOrText keepingEnd: aBoolean
+	^ self text: OrderedDictionary new from: aStringOrText keepingEnd: aBoolean! !
+
+!McpBridgeUISnapshot methodsFor: 'texts' stamp: 'claude 27/Dec/2026 12:00:00'!
+text: aDictionary from: aStringOrText keepingEnd: aBoolean
+	"Add the text fields to aDictionary. The text itself is filled in once its length is known."
+	| bytes |
+	bytes := McpBridgeSharedWorkspace sourceBytesOf: aStringOrText.
+	aDictionary
+		at: 'text' put: '';
+		at: 'truncated' put: false;
+		at: 'size' put: bytes size.
+	texts add: { aDictionary. bytes. aBoolean. nil }.
+	^ aDictionary! !
+
+!McpBridgeUISnapshot methodsFor: 'texts' stamp: 'claude 27/Dec/2026 12:00:00'!
+paneEntriesOf: aWindow kind: kind
+	"Each text pane with its selection, and its text from level text"
+	^ (self textPanesNamedIn: aWindow kind: kind) collect: [ :each | | entry |
+		entry := OrderedDictionary new
+			at: 'pane' put: each key;
+			at: 'selection' put: (self selectionIn: each value);
+			yourself.
+		(self includes: 'text') ifTrue: [
+			kind = 'Transcript'
+				ifTrue: [ self text: entry from: Transcript contents keepingEnd: true ]
+				ifFalse: [ self text: entry from: (self contentsOf: each value) keepingEnd: false ]].
+		entry ]! !
+
+!McpBridgeUISnapshot methodsFor: 'texts' stamp: 'claude 27/Dec/2026 12:00:00'!
+textPanesNamedIn: aWindow kind: kind
+	"Only panes the user types in or reads code from, as name -> pane: never one that shows a value"
+	| names |
+	names := kind = 'Other' ifTrue: [ nil ] ifFalse: [ #('code' 'text') ].
+	^ (self panesOf: aWindow) associations select: [ :each | names isNil or: [ names includes: each key ]]! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+maxSize
+	"In bytes, of the compact JSON the bridge answers"
+	^ 65536! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+fit: result refusing: refusalBlock
+	"Cut the texts to the longest common length that keeps result within the limit, and answer
+	true, or refuse and answer false if it is too large without them"
+	| base length |
+	base := self jsonSizeOf: result.
+	base > self maxSize ifTrue: [
+		refusalBlock
+			value: 'text_too_large'
+			value: 'the snapshot is ', base printString, ' bytes with every text cut to empty; the limit is ', self maxSize printString, ' bytes'.
+		^ false ].
+	length := self commonLengthOver: base.
+	texts do: [ :each | self cut: each to: length ].
+	(result includesKey: 'truncated') ifTrue: [
+		result at: 'truncated' put: (texts anySatisfy: [ :each | each first at: 'truncated' ]) ].
+	^ true! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+commonLengthOver: base
+	"The largest length in bytes to which every longer text can be cut for the snapshot to fit,
+	base being its size with every text empty"
+	| low high |
+	high := (texts inject: 0 into: [ :max :each | max max: each second size ]) min: self maxSize + 1.
+	(self sizeWithTextsCutTo: high over: base) <= self maxSize ifTrue: [ ^ high ].
+	low := 0.
+	[ high - low > 1 ] whileTrue: [ | middle |
+		middle := low + high // 2.
+		(self sizeWithTextsCutTo: middle over: base) <= self maxSize
+			ifTrue: [ low := middle ]
+			ifFalse: [ high := middle ]].
+	^ low! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+sizeWithTextsCutTo: aLength over: base
+	"A cut text says true instead of false, one byte less, and so does the snapshot"
+	| size anyCut |
+	size := base.
+	anyCut := false.
+	texts do: [ :each | | kept |
+		kept := self keptSizeOf: each second cutTo: aLength keepingEnd: each third.
+		size := size + ((self escapedSizesOf: each) at: kept + 1).
+		kept < each second size ifTrue: [
+			anyCut := true.
+			size := size - 1 ]].
+	anyCut ifTrue: [ size := size - 1 ].
+	^ size! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+keptSizeOf: bytes cutTo: aLength keepingEnd: keepEnd
+	"How many bytes are kept, at most aLength, without splitting a character"
+	| kept |
+	bytes size <= aLength ifTrue: [ ^ bytes size ].
+	kept := aLength.
+	keepEnd
+		ifTrue: [ [ kept > 0 and: [ self isContinuation: (bytes at: bytes size - kept + 1) ]] whileTrue: [ kept := kept - 1 ]]
+		ifFalse: [ [ kept > 0 and: [ self isContinuation: (bytes at: kept + 1) ]] whileTrue: [ kept := kept - 1 ]].
+	^ kept! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+isContinuation: aByte
+	^ (aByte bitAnd: 16rC0) = 16r80! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+escapedSizesOf: aTextRecord
+	"Element k + 1 is the escaped size of k kept bytes, from the beginning or from the end. A
+	longer text never fits whole, so only as many as the limit are measured."
+	| bytes sizes count |
+	(aTextRecord at: 4) ifNotNil: [ :known | ^ known ].
+	bytes := aTextRecord second.
+	count := bytes size min: self maxSize + 1.
+	sizes := WordArray new: count + 1.
+	aTextRecord third
+		ifTrue: [ 1 to: count do: [ :k | sizes at: k + 1 put: (sizes at: k) + (self escapedSizeOfByteAt: bytes size - k + 1 in: bytes) ]]
+		ifFalse: [ 1 to: count do: [ :k | sizes at: k + 1 put: (sizes at: k) + (self escapedSizeOfByteAt: k in: bytes) ]].
+	aTextRecord at: 4 put: sizes.
+	^ sizes! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+cut: aTextRecord to: aLength
+	| bytes kept |
+	bytes := aTextRecord second.
+	kept := self keptSizeOf: bytes cutTo: aLength keepingEnd: aTextRecord third.
+	kept < bytes size ifTrue: [
+		bytes := aTextRecord third
+			ifTrue: [ bytes copyFrom: bytes size - kept + 1 to: bytes size ]
+			ifFalse: [ bytes copyFrom: 1 to: kept ].
+		aTextRecord first at: 'truncated' put: true ].
+	aTextRecord first at: 'text' put: (UnicodeString fromUtf8Bytes: bytes)! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+jsonSizeOf: anObject
+	"The size in bytes of anObject as JSON.stringify writes it, after the bridge decoded it from UTF-8"
+	| size |
+	anObject isNil ifTrue: [ ^ 4 ].
+	anObject == true ifTrue: [ ^ 4 ].
+	anObject == false ifTrue: [ ^ 5 ].
+	anObject isInteger ifTrue: [ ^ anObject printString size ].
+	(anObject isKindOf: CharacterSequence) ifTrue: [ ^ 2 + (self escapedSizeOfBytes: anObject asUtf8Bytes) ].
+	size := 2 + (anObject size - 1 max: 0).
+	(anObject isKindOf: Dictionary)
+		ifTrue: [ anObject keysAndValuesDo: [ :key :value | size := size + (self jsonSizeOf: key asString) + 1 + (self jsonSizeOf: value) ]]
+		ifFalse: [ anObject do: [ :each | size := size + (self jsonSizeOf: each) ]].
+	^ size! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+escapedSizeOfBytes: bytes
+	| size |
+	size := 0.
+	1 to: bytes size do: [ :i | size := size + (self escapedSizeOfByteAt: i in: bytes) ].
+	^ size! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+escapedSizeOfByteAt: anIndex in: bytes
+	"JSON.stringify writes a quote, a backslash and five control characters with two characters, and
+	the other control characters with six"
+	| byte |
+	byte := bytes at: anIndex.
+	byte >= 16r80 ifTrue: [ ^ (self isInSurrogate: anIndex in: bytes) ifTrue: [ 3 ] ifFalse: [ 1 ]].
+	byte >= 32 ifTrue: [ ^ (byte = 34 or: [ byte = 92 ]) ifTrue: [ 2 ] ifFalse: [ 1 ]].
+	^ (#(8 9 10 12 13) includes: byte) ifTrue: [ 2 ] ifFalse: [ 6 ]! !
+
+!McpBridgeUISnapshot methodsFor: 'size' stamp: 'claude 27/Dec/2026 12:00:00'!
+isInSurrogate: anIndex in: bytes
+	"Cuis encodes a lone surrogate as ED A0..BF xx, which is not UTF-8: the bridge reads each of
+	its three bytes as U+FFFD, of three bytes"
+	| lead |
+	lead := anIndex.
+	[ lead > 1 and: [ anIndex - lead < 2 and: [ self isContinuation: (bytes at: lead) ]]] whileTrue: [ lead := lead - 1 ].
+	^ (bytes at: lead) = 16rED and: [ lead < bytes size and: [ (bytes at: lead + 1) >= 16rA0 ]]! !
+
+!McpBridgeUISnapshot methodsFor: 'windows' stamp: 'claude 27/Dec/2026 12:00:00'!
+kindOf: aWindow
+	| class |
+	class := self classOf: aWindow.
+	((class includesBehavior: BrowserWindow) and: [ (class includesBehavior: CodeFileBrowserWindow) not ])
+		ifTrue: [ ^ 'Browser' ].
+	(class includesBehavior: MethodSetWindow) ifTrue: [ ^ 'Browser' ].
+	((class includesBehavior: DebuggerWindow) or: [ class includesBehavior: PreDebugWindow ])
+		ifTrue: [ ^ 'Debugger' ].
+	(class includesBehavior: InspectorWindow) ifTrue: [ ^ 'Inspector' ].
+	(class includesBehavior: WorkspaceWindow) ifTrue: [ ^ 'Workspace' ].
+	(class includesBehavior: TranscriptWindow) ifTrue: [ ^ 'Transcript' ].
+	^ 'Other'! !
+
+!McpBridgeUISnapshot methodsFor: 'windows' stamp: 'claude 27/Dec/2026 12:00:00'!
+isNotifier: aWindow
+	"A notifier expands the stack of its debugger when it opens, so only its class tells it apart"
+	^ (self classOf: aWindow) includesBehavior: PreDebugWindow! !
+
+!McpBridgeUISnapshot methodsFor: 'windows' stamp: 'claude 27/Dec/2026 12:00:00'!
+activeWindowId
+	| top |
+	top := SystemWindow topWindow.
+	(windows identityIncludes: top) ifFalse: [ ^ nil ].
+	^ McpBridgeUIState windowIdFor: top! !
+
+!McpBridgeUISnapshot methodsFor: 'focus' stamp: 'claude 27/Dec/2026 12:00:00'!
+focus
+	"HandMorph>>keyboardFocus would forget a focus that left the world"
+	| focused window |
+	focused := world activeHand ifNotNil: [ :hand | hand instVarNamed: 'keyboardFocus' ].
+	focused ifNil: [ ^ nil ].
+	window := focused owningWindow.
+	(windows identityIncludes: window) ifFalse: [ ^ nil ].
+	^ OrderedDictionary new
+		at: 'window' put: (McpBridgeUIState windowIdFor: window);
+		at: 'pane' put: (self nameOfPaneHolding: focused in: window);
+		yourself! !
+
+!McpBridgeUISnapshot methodsFor: 'focus' stamp: 'claude 27/Dec/2026 12:00:00'!
+nameOfPaneHolding: aMorph in: aWindow
+	| kind pane |
+	kind := self kindOf: aWindow.
+	(kind = 'Workspace' or: [ kind = 'Transcript' ]) ifTrue: [ ^ 'text' ].
+	pane := self paneHolding: aMorph in: aWindow.
+	pane ifNil: [ ^ nil ].
+	^ (self panesOf: aWindow) keyAtIdentityValue: pane ifAbsent: [ nil ]! !
+
+!McpBridgeUISnapshot methodsFor: 'focus' stamp: 'claude 27/Dec/2026 12:00:00'!
+paneHolding: aMorph in: aWindow
+	| each |
+	each := aMorph.
+	[ each notNil and: [ each ~~ aWindow ]] whileTrue: [
+		(self isPane: each) ifTrue: [ ^ each ].
+		each := each owner ].
+	^ nil! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+isPane: aMorph
+	^ (self isList: aMorph) or: [ aMorph isKindOf: TextModelMorph ]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+isList: aMorph
+	^ (aMorph isKindOf: PluggableListMorph) or: [ aMorph isKindOf: HierarchicalListMorph ]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+panesOf: aWindow
+	"The named panes of aWindow, in the order of their names, as an OrderedDictionary from name to pane"
+	| kind |
+	kind := self kindOf: aWindow.
+	kind = 'Browser' ifTrue: [ ^ self browserPanesOf: aWindow ].
+	kind = 'Debugger' ifTrue: [ ^ self debuggerPanesOf: aWindow ].
+	kind = 'Inspector' ifTrue: [ ^ self inspectorPanesOf: aWindow ].
+	(kind = 'Workspace' or: [ kind = 'Transcript' ]) ifTrue: [
+		^ OrderedDictionary new at: 'text' put: (self textPanesOf: aWindow) first; yourself ].
+	^ self otherPanesOf: aWindow! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+browserPanesOf: aWindow
+	| panes lists |
+	panes := OrderedDictionary new.
+	lists := self listsOf: aWindow.
+	{
+		'categories' -> #(#systemCategoryRoots #systemCategoryList #systemCategorySingleton).
+		'classes' -> #(#classItems #classList #hierarchicalClassList).
+		'protocols' -> #(#messageCategoryList).
+		'methods' -> #(#messageList)
+	} do: [ :each |
+		lists
+			detect: [ :list | each value includes: (list instVarNamed: 'getListSelector') ]
+			ifFound: [ :list | panes at: each key put: list ]
+			ifNone: [] ].
+	(aWindow instVarNamed: 'codePane') ifNotNil: [ :pane | panes at: 'code' put: pane ].
+	^ panes! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+debuggerPanesOf: aWindow
+	| panes |
+	panes := OrderedDictionary new.
+	(self isNotifier: aWindow) ifTrue: [
+		(self listsOf: aWindow) do: [ :each | panes at: 'stack' put: each ].
+		^ panes ].
+	#(#stackList 'stack' #codePane 'code' #receiverInspector 'receiver_fields' #receiverInspectorText 'receiver_value'
+		#contextVariableInspector 'context_fields' #contextVariableInspectorText 'context_value') pairsDo: [ :variable :name |
+			(aWindow instVarNamed: variable) ifNotNil: [ :pane | panes at: name put: pane ]].
+	^ panes! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+inspectorPanesOf: aWindow
+	| panes textPanes |
+	panes := OrderedDictionary new.
+	(self listsOf: aWindow) do: [ :each | panes at: 'fields' put: each ].
+	textPanes := self textPanesOf: aWindow.
+	textPanes
+		detect: [ :each | self isValuePane: each ]
+		ifFound: [ :each | panes at: 'value' put: each ]
+		ifNone: [].
+	textPanes
+		detect: [ :each | (self isValuePane: each) not ]
+		ifFound: [ :each | panes at: 'code' put: each ]
+		ifNone: [].
+	^ panes! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+isValuePane: aTextModelMorph
+	"An inspector shows the value of the selected field in the pane that gets #acceptedContents"
+	| model |
+	model := aTextModelMorph model.
+	^ (model isKindOf: PluggableTextModel) and: [ (model instVarNamed: 'textGetter') = #acceptedContents ]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+otherPanesOf: aWindow
+	| panes |
+	panes := OrderedDictionary new.
+	(self inReadingOrder: (self textPanesOf: aWindow)) withIndexDo: [ :each :i |
+		panes at: (i = 1 ifTrue: [ 'text' ] ifFalse: [ 'text', i printString ]) put: each ].
+	^ panes! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+listsOf: aWindow
+	^ (self allMorphsOf: aWindow) select: [ :each | self isList: each ]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+textPanesOf: aWindow
+	"A Transcript window draws the Transcript in a morph of its own"
+	^ (self allMorphsOf: aWindow) select: [ :each | (each isKindOf: TextModelMorph) or: [ each isKindOf: TranscriptMorph ]]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+inReadingOrder: someMorphs
+	"Top to bottom, then left to right. Layouts place the submorphs added first, which come last, first."
+	| keyed |
+	keyed := someMorphs reverse withIndexCollect: [ :each :i | { each. each externalizeToWorld: 0 @ 0. i } ].
+	^ (keyed asSortedCollection: [ :a :b |
+		(a second y < b second y) or: [
+			a second y = b second y and: [
+				(a second x < b second x) or: [ a second x = b second x and: [ a third <= b third ]]]]])
+		asArray collect: [ :each | each first ]! !
+
+!McpBridgeUISnapshot methodsFor: 'classes' stamp: 'claude 27/Dec/2026 12:00:00'!
+classOf: anObject
+	"Whatever anObject overrides"
+	^ thisContext objectClass: anObject! !
+
+!McpBridgeUISnapshot methodsFor: 'classes' stamp: 'claude 27/Dec/2026 12:00:00'!
+isMeta: aBehavior
+	^ (self classOf: aBehavior) == Metaclass! !
+
+!McpBridgeUISnapshot methodsFor: 'classes' stamp: 'claude 27/Dec/2026 12:00:00'!
+plainNameOf: aBehavior
+	"The name of the class, also for its metaclass, whatever the class overrides"
+	| class |
+	class := (self isMeta: aBehavior)
+		ifTrue: [ thisContext object: aBehavior perform: #soleInstance withArguments: #() inClass: Metaclass ]
+		ifFalse: [ aBehavior ].
+	^ (thisContext object: class perform: #name withArguments: #() inClass: Class) asString! !
+
+!McpBridgeUISnapshot methodsFor: 'classes' stamp: 'claude 27/Dec/2026 12:00:00'!
+nameOf: aBehavior
+	^ (self isMeta: aBehavior)
+		ifTrue: [ (self plainNameOf: aBehavior), ' class' ]
+		ifFalse: [ self plainNameOf: aBehavior ]! !
+
+!McpBridgeSharedWorkspace class methodsFor: 'testing' stamp: 'claude 27/Dec/2026 12:00:00'!
+isSharedWindow: aWindow
+	^ self isOpen and: [ window == aWindow ]! !
+
+!McpBridgeUISnapshot methodsFor: 'panes' stamp: 'claude 27/Dec/2026 12:00:00'!
+allMorphsOf: aMorph
+	| all |
+	all := OrderedCollection new.
+	aMorph allMorphsDo: [ :each | all add: each ].
+	^ all! !

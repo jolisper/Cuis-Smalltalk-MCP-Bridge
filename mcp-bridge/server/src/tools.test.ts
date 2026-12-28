@@ -1,9 +1,10 @@
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import * as net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createTools } from './tools.js';
-import type { CuisClient } from './cuisClient.js';
+import { CuisClient } from './cuisClient.js';
 import { coreInterp, plugin } from './vmSource/testSupport/fixtures.js';
 import { createHarness, type Harness } from './vmSource/testSupport/harness.js';
 
@@ -305,6 +306,140 @@ describe('createTools', () => {
     });
   });
 
+  describe('get_ui_state tool', () => {
+    let server: net.Server | undefined;
+    const sockets: net.Socket[] = [];
+
+    afterEach(async () => {
+      sockets.splice(0).forEach((socket) => socket.destroy());
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()));
+        server = undefined;
+      }
+    });
+
+    function uiStateTool(sendRequest = vi.fn(async (): Promise<unknown> => ({ level: 'off' }))) {
+      const tools = createTools({ sendRequest } as unknown as CuisClient);
+      return { sendRequest, tool: tools.find((tool) => tool.name === 'get_ui_state')! };
+    }
+
+    /** A Cuis side that answers the handshake with `handshake` and each request with `reply`. */
+    async function cuisSide(
+      handshake: string,
+      reply: (socket: net.Socket, request: number) => void,
+    ): Promise<{ tool: ReturnType<typeof uiStateTool>['tool']; requests: string[] }> {
+      const requests: string[] = [];
+      const port = await new Promise<number>((resolve) => {
+        server = net.createServer((socket) => {
+          sockets.push(socket);
+          let buffer = '';
+          let handshakeDone = false;
+          socket.setEncoding('utf8');
+          socket.on('data', (chunk) => {
+            buffer += chunk;
+            let newline: number;
+            while ((newline = buffer.indexOf('\n')) !== -1) {
+              const line = buffer.slice(0, newline);
+              buffer = buffer.slice(newline + 1);
+              if (handshakeDone) {
+                requests.push(line);
+                reply(socket, requests.length);
+              } else {
+                handshakeDone = true;
+                socket.write(handshake);
+              }
+            }
+          });
+        });
+        server.listen(0, '127.0.0.1', () => resolve((server!.address() as net.AddressInfo).port));
+      });
+      const client = new CuisClient({ host: '127.0.0.1', port, requestTimeoutMs: 1000 });
+      return { tool: createTools(client).find((tool) => tool.name === 'get_ui_state')!, requests };
+    }
+
+    const HANDSHAKE = '{"ok": true, "result": {"protocol_version": 5}}\n';
+
+    it('forwards get_ui_state with no input, resends it like any read, and answers the result', async () => {
+      const state = { level: 'layout', levels: ['off', 'layout', 'context', 'text'], windows: [] };
+      const { tool, sendRequest } = uiStateTool(vi.fn(async (): Promise<unknown> => state));
+      expect(await tool.handler({})).toEqual({ content: [{ type: 'text', text: JSON.stringify(state) }] });
+      expect(sendRequest).toHaveBeenCalledWith('get_ui_state', {}, { resend: true });
+      expect(tool.inputSchema).toEqual({ type: 'object', properties: {} });
+    });
+
+    it.each(['ui_busy', 'no_ui', 'text_too_large', 'protocol_mismatch', 'unreachable'])(
+      'answers %s as an MCP error',
+      async (code) => {
+        const { tool } = uiStateTool(
+          vi.fn(async (): Promise<unknown> => {
+            throw Object.assign(new Error('the reason'), { code });
+          }),
+        );
+        expect(await tool.handler({})).toEqual({
+          content: [{ type: 'text', text: `${code}: the reason` }],
+          isError: true,
+        });
+      },
+    );
+
+    it('returns a result of exactly 65,536 bytes as Cuis sent it, adding nothing', async () => {
+      const result = { level: 'text', levels: [], windows: [], text: '' };
+      const room = 65536 - Buffer.byteLength(JSON.stringify(result));
+      result.text = 'é'.repeat(Math.floor(room / 2)) + 'a'.repeat(room % 2);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBe(65536);
+      const { tool } = await cuisSide(HANDSHAKE, (socket) =>
+        socket.write(JSON.stringify({ ok: true, result }) + '\n'),
+      );
+      const answer = await tool.handler({});
+      expect(answer.isError).toBeFalsy();
+      expect(answer.content[0].text).toBe(JSON.stringify(result));
+      expect(Buffer.byteLength(answer.content[0].text)).toBe(65536);
+    });
+
+    it('is sent again on a new connection after the connection drops', async () => {
+      const { tool, requests } = await cuisSide(HANDSHAKE, (socket, request) => {
+        if (request === 1) {
+          socket.destroy();
+        } else {
+          socket.write('{"ok": true, "result": {"level": "off"}}\n');
+        }
+      });
+      expect(await tool.handler({})).toEqual({ content: [{ type: 'text', text: '{"level":"off"}' }] });
+      expect(requests.map((line) => JSON.parse(line).op)).toEqual(['get_ui_state', 'get_ui_state']);
+    });
+
+    it('fails with protocol_mismatch against an image package of another version', async () => {
+      const { tool, requests } = await cuisSide(
+        '{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 5"}}\n',
+        () => undefined,
+      );
+      const answer = await tool.handler({});
+      expect(answer.isError).toBe(true);
+      expect(answer.content[0].text).toBe('protocol_mismatch: protocol version mismatch: expected 4, got 5');
+      expect(requests).toEqual([]);
+    });
+
+    it('the description says what is read, that only the user sets the level, and that nothing is run', () => {
+      const { tool } = uiStateTool();
+      for (const statement of [
+        'windows, focus, selections and pane texts',
+        'up to the visibility level the user sets',
+        'by default `text`',
+        'You cannot change the level',
+        'ask the user',
+        'World menu',
+        'No level shows the values of objects',
+        'Nothing is executed',
+        'get_method_source',
+        'focused or not',
+        'when nothing has the focus, the first one in the active window',
+        '`selection_from`',
+      ]) {
+        expect(tool.description).toContain(statement);
+      }
+    });
+  });
+
   describe('with vm source options', () => {
     let h: Harness;
 
@@ -348,6 +483,7 @@ describe('createTools', () => {
         'get_loaded_modules',
         'read_workspace',
         'write_workspace',
+        'get_ui_state',
         'setup_vm_mirror',
         'get_vm_source',
         'run_smalltalk',

@@ -12,14 +12,18 @@ wire schema changes, this file is updated first, and both `PROTOCOL_VERSION` con
 bumped together by convention (there is no shared types file across Smalltalk and
 TypeScript, and no tooling enforces the bump — see "Protocol version" below).
 
-The live-image wire channel defined here exposes read-only reflection plus one shared text
-window. The **only thing it can change in the image is the text of the shared workspace** (the
-"Agent Workspace" window, see `write_workspace`), and **nothing sent over the wire is ever
-executed**: no operation evaluates, compiles or files in what it receives, and none can
-define, delete, or otherwise modify a class, method, global or file. Text in the shared
-workspace runs only if the user evaluates it. This applies to the wire channel only: the
-bridge process also has host-side tools that never use it, including `run_smalltalk`, which
-evaluates code only in transient headless Cuis instances and never in or from the live image.
+The live-image wire channel defined here exposes read-only reflection, a read-only snapshot of
+the user interface and one shared text window. `get_ui_state` reads the image's windows, focus,
+selections and pane texts, up to the visibility level the user sets in the image (`text` by
+default); the user can lower it or turn it off from the World menu, and no operation can change
+it. No level shows live object values. The **only thing the channel can change in the image is
+the text of the shared workspace** (the "Agent Workspace" window, see `write_workspace`), and
+**nothing sent over the wire is ever executed**: no operation evaluates, compiles or files in
+what it receives, and none can define, delete, or otherwise modify a class, method, global or
+file. Text in the shared workspace runs only if the user evaluates it. This applies to the wire
+channel only: the bridge process also has host-side tools that never use it, including
+`run_smalltalk`, which evaluates code only in transient headless Cuis instances and never in or
+from the live image.
 
 ## Transport
 
@@ -55,7 +59,7 @@ evaluates code only in transient headless Cuis instances and never in or from th
 A single integer constant, starting at:
 
 ```
-PROTOCOL_VERSION = 4
+PROTOCOL_VERSION = 5
 ```
 
 Both sides hold this constant (Cuis-side: a class-side constant on `McpBridgeServer` or a
@@ -74,7 +78,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake request** (bridge → Cuis, first line on the wire):
 
 ```json
-{"op": "handshake", "params": {"protocol_version": 4}}
+{"op": "handshake", "params": {"protocol_version": 5}}
 ```
 
 - `protocol_version` (integer, required): the `PROTOCOL_VERSION` the bridge process was
@@ -83,7 +87,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake response, version match** (Cuis → bridge):
 
 ```json
-{"ok": true, "result": {"protocol_version": 4}}
+{"ok": true, "result": {"protocol_version": 5}}
 ```
 
 - `protocol_version` (integer): the `PROTOCOL_VERSION` the Cuis-side package was loaded
@@ -92,7 +96,7 @@ any tool request, the client and server exchange exactly one handshake request/r
 **Handshake response, version mismatch** (Cuis → bridge):
 
 ```json
-{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 3"}}
+{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 5, got 4"}}
 ```
 
 - The `message` names both versions: the one the bridge sent (expected, from the client's
@@ -118,7 +122,7 @@ Every message after the handshake follows the same two shapes.
 {"op": "<operation_name>", "params": { ... }}
 ```
 
-- `op` (string, required): one of the 15 operation names below (or `handshake`, handshake
+- `op` (string, required): one of the 16 operation names below (or `handshake`, handshake
   only).
 - `params` (object, required, may be `{}`): the operation's parameters, as documented per
   operation below.
@@ -153,9 +157,10 @@ answered with `invalid_request` (see below) and never crashes the connection loo
 
 ## Operations
 
-There are 15 operations. All but `read_workspace` and `write_workspace` are read-only
-reflection calls, and `write_workspace` changes only the text of the shared workspace. None
-accepts code to compile or evaluate.
+There are 16 operations. All but `get_ui_state`, `read_workspace` and `write_workspace` are
+read-only reflection calls. `get_ui_state` and `read_workspace` read the user interface and change
+nothing, and `write_workspace` changes only the text of the shared workspace. None accepts code
+to compile or evaluate.
 
 ### `list_categories`
 
@@ -415,6 +420,100 @@ windows. The window is identified by itself, not by its title.
 {"ok": true, "result": {"created": false, "revision": "5c1e0f-81d03c"}}
 ```
 
+### `get_ui_state`
+
+Returns a snapshot of the image's user interface at one moment: its windows (`SystemWindow`s in
+the World), focus, what each tool points at and the text in its panes, up to the **visibility
+level** the user has set in the image. The snapshot is taken only when this operation is called,
+in the UI process, and taking it changes nothing in the image. Nothing is pushed or recorded
+between calls.
+
+- **Params**: `{}`. Any params are ignored; none can change the level, choose windows or ask for
+  more than the level allows.
+- **Levels**: an ordered scale, lowest first, each including everything below it. Today
+  `["off", "layout", "context", "text"]`; a later version may append higher levels (`live`). An
+  image where the user never chose a level is at the highest level its package defines (`text`
+  today). Only the user changes the level, from the World menu entry "Agent visibility: <level>";
+  no operation sets it. It survives saving the image and reloading the package.
+- **Success result** at `off`: only `level`, `levels` and `message`, which says that the user
+  turned UI sharing off, that `layout` is the lowest level that shows windows and that only the
+  user can change the level, from the World menu. This answer is given at once, even when the UI
+  is busy or the image is headless.
+- **Success result** above `off`, an object with the fields below. Each field is marked with the
+  lowest level that includes it; at a lower level it is **absent, not `null`**.
+  - `level` (string), `levels` (array of strings): every snapshot.
+  - `windows` (array, `layout`): every window front to back, collapsed ones in their place. Menus,
+    halos and other morphs that are not windows are not listed.
+  - `active_window` (string or `null`, `layout`): the `id` of the window whose title bar is active.
+  - `focus` (`layout`): `{"window": id, "pane": name or null}` for the window holding the keyboard
+    focus, or `null` when the focus is not in a listed window.
+  - `selection` (text object or `null`, `context`): when `focus` is not `null`, the text selected
+    in the focused pane, `null` when that pane is not a text pane, is a `value` pane, or has
+    nothing selected (a bare cursor). When `focus` is `null` (with Cuis's default
+    `focusFollowsMouse`, the focus is released as soon as the pointer leaves a pane, while the
+    pane keeps its selection), the selection of the first pane of the active window, in `panes`
+    order, that has one; `null` when there is no active window or none of its panes has one.
+    Other windows are never used for it.
+  - `selection_from` (`context`): `{"window": id, "pane": name or null}`, where `selection` comes
+    from, or `null` when `selection` is `null`.
+  - `truncated` (boolean, `context`): whether any text was cut to fit the size limit.
+- **Window fields**:
+  - `layout`: `id` (opaque string, stable while the window is open, never reused while the image
+    runs), `title` (exactly as shown), `kind` (`"Browser"`, `"Debugger"`, `"Inspector"`,
+    `"Workspace"`, `"Transcript"` or `"Other"`; treat an unknown kind as `"Other"`),
+    `window_class` (Cuis class name) and `collapsed` (boolean). A Debugger window also has
+    `notifier` (boolean); a Workspace window has `agent_workspace` (boolean, `true` only for the
+    window `read_workspace` reads).
+  - `context`, Browser (System Browser, hierarchy browsers and method lists): `category`, `class`,
+    `side` (`"instance"` or `"class"`), `protocol`, `selector`, each the selected item or `null`,
+    and `unaccepted_edits` (boolean). `class`, `side` and `selector` can be passed to
+    `get_method_source` unchanged.
+  - `context`, Debugger: `error` (the reason the debugger shows, or `null`), `frames` (top first,
+    at most 100), `more_frames` (boolean), `selected_frame` (frame `index` or `null`) and
+    `unaccepted_edits` (boolean, `false` for a notifier). Each frame has `index` (1 for the top),
+    `id` (opaque, stable while the frame stays on that debugger's stack, never reused), `method`
+    (`DefiningClass>>selector`, with ` class` on the class side), `class`, `side`, `selector` (as
+    `get_method_source` takes them), `receiver_class` and `block` (boolean).
+  - `context`, Inspector: `object_class` (the inspected object's class name) and `selected_field`
+    (the selected field as the inspector lists it, or `null`).
+  - `context`, every kind: `panes`, an array of the window's text panes, each
+    `{"pane": name, "selection": text object or null}`: the text selected in that pane, whether
+    or not it has the focus (always `null` for the Transcript, which has no selection). Browser
+    and Debugger: `code` (none for a notifier); Inspector: `code` (the expression pane); Workspace
+    and Transcript: `text`; Other: `text`, `text2`… in reading order. Value panes are never listed.
+  - `text`: each entry of `panes` also has the pane's `text`, `truncated` and `size`:
+    `{"pane": name, "selection": ..., "text": ..., "truncated": ..., "size": ...}`.
+  - `unreadable: true` replaces the `context` and `text` fields of a window whose details could
+    not be read.
+- **Pane names** (`focus.pane`): Browser `categories`, `classes`, `protocols`, `methods`, `code`;
+  Debugger `stack`, `code`, `receiver_fields`, `receiver_value`, `context_fields`,
+  `context_value`; Inspector `fields`, `value`, `code`; Workspace and Transcript `text`; Other
+  `text`, `text2`… Any other focused pane gives `null`.
+- **Texts**: each text (a pane's text, a pane's `selection` or the top-level `selection`) is `{"text": string, "truncated": boolean,
+  "size": integer}`, `size` being the full text's length in UTF-8 bytes. Texts are plain source in
+  the form Cuis saves a workspace to a file (`:=` and `^`, lines ending in `\n`), including
+  unaccepted edits, and come only from panes. Inspector `value` panes, debugger `receiver_value`
+  and `context_value` panes, field lists and print strings of objects are never read: no level
+  returns live object values.
+- **Size limit**: the result, as the compact JSON the bridge returns (`JSON.stringify`), is at most
+  65,536 bytes of UTF-8. When it would be larger, only texts are cut, to one common maximum
+  length in bytes, the largest that fits, never splitting a character. A cut keeps the beginning
+  of a text, except the Transcript's, which keeps its end. Selections are texts, cut like the
+  others; the top-level `selection` counts separately from the pane selection it repeats. Layout
+  and context fields are never cut.
+- **Errors**: `text_too_large` when the snapshot would exceed the limit with every text empty;
+  `ui_busy`; `no_ui`. Neither of the last two applies at `off`.
+
+```json
+{"op": "get_ui_state", "params": {}}
+{"ok": true, "result": {"level": "text", "levels": ["off", "layout", "context", "text"], "windows": [{"id": "w12", "title": "System Browser: OrderedCollection", "kind": "Browser", "window_class": "BrowserWindow", "collapsed": false, "category": "Collections-Sequenceable", "class": "OrderedCollection", "side": "instance", "protocol": "adding", "selector": "add:", "unaccepted_edits": false, "panes": [{"pane": "code", "selection": {"text": "addLast:", "truncated": false, "size": 8}, "text": "add: newObject\n\t^ self addLast: newObject", "truncated": false, "size": 41}]}], "active_window": "w12", "focus": null, "selection": {"text": "addLast:", "truncated": false, "size": 8}, "selection_from": {"window": "w12", "pane": "code"}, "truncated": false}}
+```
+
+```json
+{"op": "get_ui_state", "params": {}}
+{"ok": true, "result": {"level": "off", "levels": ["off", "layout", "context", "text"], "message": "..."}}
+```
+
 ## Error codes
 
 Exactly ten codes, `snake_case`, spelled exactly as follows. Every error response uses the
@@ -462,7 +561,7 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
   mismatch itself before sending any further request. Always names both versions.
 - **Example**:
   ```json
-  {"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 3"}}
+  {"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 5, got 4"}}
   ```
 
 ### `session_busy`
@@ -494,7 +593,8 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
 ### `text_too_large`
 
 - **When**: the shared workspace holds, or a write would leave it holding, more than 64 KB. The
-  message gives the actual size and the limit; text is never truncated. The bridge process
+  message gives the actual size and the limit; workspace text is never truncated. Also when a
+  `get_ui_state` snapshot would exceed 64 KB even with every text cut to empty. The bridge process
   also answers this itself when the `text` it is asked to write is over the limit on its own.
 - **Example**:
   ```json
@@ -503,7 +603,8 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
 
 ### `ui_busy`
 
-- **When**: the image's user interface could not serve a workspace request within 3 seconds,
+- **When**: the image's user interface could not serve a workspace request or a `get_ui_state`
+  snapshot above `off` within 3 seconds,
   for example because a dialog is open or a long Do-it is running. The request was cancelled.
 - **Example**:
   ```json
@@ -512,8 +613,8 @@ generic error envelope (`{"ok": false, "error": {"code": ..., "message": ...}}`)
 
 ### `no_ui`
 
-- **When**: a workspace operation reaches an image with no visible user interface, for example
-  one started headless.
+- **When**: a workspace operation, or `get_ui_state` above `off`, reaches an image with no visible
+  user interface, for example one started headless.
 - **Example**:
   ```json
   {"ok": false, "error": {"code": "no_ui", "message": "this image has no visible user interface"}}
@@ -556,8 +657,8 @@ requirements; this section only restates how they map onto the wire protocol abo
   not part of this wire protocol, and is not itself communicated over the wire.
 - **No cancellation**: once a request is sent, the client cannot cancel it; there is no cancel
   message in this protocol. Reflection operations are expected to complete quickly
-  (invariant 23). The two workspace operations wait for the user interface for at most 3
-  seconds, below the bridge's 5-second request timeout, and the server then cancels them
+  (invariant 23). The two workspace operations and `get_ui_state` wait for the user interface for
+  at most 3 seconds, below the bridge's 5-second request timeout, and the server then cancels them
   itself and answers `ui_busy`.
 - **Outlives the session**: the shared workspace belongs to the image. It stays, with its text,
   when a connection ends or the server stops.

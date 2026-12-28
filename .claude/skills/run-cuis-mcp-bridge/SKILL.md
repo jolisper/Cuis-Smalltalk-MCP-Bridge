@@ -73,6 +73,12 @@ node .claude/skills/run-cuis-mcp-bridge/driver.mjs list_implementors_of '{}'
 node .claude/skills/run-cuis-mcp-bridge/driver.mjs get_method_source '{"class":"McpBridgeConnection","selector":"setSocket:","side":"instance"}'
 # {"ok":true,"result":"setSocket: aSocket\n\tsocket := aSocket"}
 ```
+`get_ui_state` answers `no_ui` from this headless instance (a snapshot needs a visible image,
+for example a `cuisctl start <name> --bridge` instance on 6789; pass that port as the 4th arg):
+```bash
+node .claude/skills/run-cuis-mcp-bridge/driver.mjs get_ui_state '{}'
+# exit 1, {"ok":false,"error":{"code":"no_ui","message":"this image has no visible user interface"}}
+```
 The driver connects to `127.0.0.1:6790` by default; pass a 3rd/4th CLI arg to target a
 different host/port. It exits `0` on `{"ok": true}`, `1` otherwise (including connection
 errors and a 5s response timeout).
@@ -117,7 +123,7 @@ suite is `/spec-verify-static`'s job): `tools/run-headless-tests.sh mcp-bridge/i
   you're using) referenced a package-defined class by its bare name instead of
   `Smalltalk at: #ClassName`.
 - **`Handshake failed: {"code":"protocol_mismatch", ...}`**: the driver's hardcoded
-  `PROTOCOL_VERSION` (currently `4`, at the top of `driver.mjs`) has drifted from
+  `PROTOCOL_VERSION` (currently `5`, at the top of `driver.mjs`) has drifted from
   `McpBridgeConnection class>>protocolVersion` in `mcp-bridge/image/MCP-Bridge.pck.st`. This
   is a real bug if it happens, not a driver quirk — it means the two sides' documented
   protocol version and the actual server constant are out of sync (this exact drift was

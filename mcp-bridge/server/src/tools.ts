@@ -159,6 +159,12 @@ const TOOL_METADATA: ToolMeta[] = [
       required: ['text'],
     },
   },
+  {
+    name: 'get_ui_state',
+    description:
+      'Read a snapshot of what the user sees in the running image: windows, focus, selections and pane texts, up to the visibility level the user sets in the image, by default `text`. Levels, lowest first: `off` (nothing), `layout` (windows front to back, their kind, the active window and the focused pane), `context` (what each tool points at: a browser\'s category, class, side, protocol and selector; a debugger\'s error and stack frames; an inspector\'s object class and selected field; the text panes with the text selected in each, focused or not; and `selection`, the focused pane\'s selection or, when nothing has the focus, the first one in the active window, with `selection_from` naming its window and pane) and `text` (the text of each pane, unsaved edits included). Every result has `level` and `levels`; fields of higher levels are absent. You cannot change the level: if a question needs more than the current level shows, ask the user, who sets it from the World menu entry "Agent visibility". No level shows the values of objects. Nothing is executed. A browser\'s or a frame\'s `class`, `side` and `selector` can be passed to get_method_source. The whole result takes at most 64 KB; longer texts are cut and marked `truncated`.',
+    inputSchema: { type: 'object', properties: {} },
+  },
 ];
 
 /** The most a workspace may take, in UTF-8 bytes with `\n` line ends; Cuis has the same limit. */
@@ -186,7 +192,7 @@ function hasErrorCode(err: unknown): err is Error & { code: string } {
 }
 
 /**
- * Builds the MCP tool definitions: the 15 Cuis-forwarded tools, each wired to
+ * Builds the MCP tool definitions: the 16 Cuis-forwarded tools, each wired to
  * `client` via a shared handler that forwards `args` as `sendRequest` params and
  * maps any rejection to an MCP error result instead of throwing (`write_workspace` is
  * never sent twice, and not sent at all if its text is too large), followed by the
