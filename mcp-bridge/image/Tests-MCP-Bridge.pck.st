@@ -2,13 +2,13 @@
 'Description '!
 !provides: 'Tests-MCP-Bridge' 1 1!
 !requires: 'Cuis-Base' 60 5557 nil!
-!requires: 'MCP-Bridge' 1 3 nil!
+!requires: 'MCP-Bridge' 1 4 nil!
 SystemOrganization addCategory: #'Tests-MCP-Bridge'!
 
 
 !classDefinition: #McpBridgeTests category: #'Tests-MCP-Bridge'!
 TestCase subclass: #McpBridgeTests
-	instanceVariableNames: 'clientSocket'
+	instanceVariableNames: 'clientSocket savedLevel testWindows'
 	classVariableNames: ''
 	poolDictionaries: ''
 	category: 'Tests-MCP-Bridge'!
@@ -56,6 +56,56 @@ Object subclass: #McpBridgeRecordingSocketStub
 McpBridgeRecordingSocketStub class
 	instanceVariableNames: ''!
 
+!classDefinition: #McpBridgeUIStateWithLive category: #'Tests-MCP-Bridge'!
+McpBridgeUIState subclass: #McpBridgeUIStateWithLive
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'Tests-MCP-Bridge'!
+!classDefinition: 'McpBridgeUIStateWithLive class' category: #'Tests-MCP-Bridge'!
+McpBridgeUIStateWithLive class
+	instanceVariableNames: ''!
+
+!classDefinition: #McpBridgeUITestSubject category: #'Tests-MCP-Bridge'!
+Object subclass: #McpBridgeUITestSubject
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'Tests-MCP-Bridge'!
+!classDefinition: 'McpBridgeUITestSubject class' category: #'Tests-MCP-Bridge'!
+McpBridgeUITestSubject class
+	instanceVariableNames: ''!
+
+!classDefinition: #McpBridgeUITestSubSubject category: #'Tests-MCP-Bridge'!
+McpBridgeUITestSubject subclass: #McpBridgeUITestSubSubject
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'Tests-MCP-Bridge'!
+!classDefinition: 'McpBridgeUITestSubSubject class' category: #'Tests-MCP-Bridge'!
+McpBridgeUITestSubSubject class
+	instanceVariableNames: ''!
+
+!classDefinition: #McpBridgeHostileObject category: #'Tests-MCP-Bridge'!
+Object subclass: #McpBridgeHostileObject
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'Tests-MCP-Bridge'!
+!classDefinition: 'McpBridgeHostileObject class' category: #'Tests-MCP-Bridge'!
+McpBridgeHostileObject class
+	instanceVariableNames: 'armed calls'!
+
+!classDefinition: #McpBridgeFailingModel category: #'Tests-MCP-Bridge'!
+Object subclass: #McpBridgeFailingModel
+	instanceVariableNames: ''
+	classVariableNames: ''
+	poolDictionaries: ''
+	category: 'Tests-MCP-Bridge'!
+!classDefinition: 'McpBridgeFailingModel class' category: #'Tests-MCP-Bridge'!
+McpBridgeFailingModel class
+	instanceVariableNames: ''!
+
 !McpBridgeFailingSocketStub commentStamp: 'jlp 4/Sep/2026 16:15:00' prior: 0!
 I stand in for a real Socket in tests, simulating a VM-level primitive failure (like the real `SocketPrimitiveFailed` seen from `receiveDataTimeout:`) instead of ever returning data.!
 
@@ -95,7 +145,9 @@ isConnected
 
 !McpBridgeTests methodsFor: 'running' stamp: 'jlp 3/Sep/2026 20:55:58'!
 setUp
-	super setUp.! !
+	super setUp.
+	savedLevel := McpBridgeUIState chosenLevel.
+	testWindows := OrderedCollection new.! !
 
 !McpBridgeTests methodsFor: 'running' stamp: 'jlp 3/Sep/2026 20:55:58'!
 tearDown
@@ -105,6 +157,9 @@ tearDown
 	McpBridgeServer treatAsVisibleUI: false.
 	McpBridgeServer stop.
 	self closeSharedWorkspace.
+	self closeTestWindows.
+	McpBridgeUIState chooseLevel: savedLevel.
+	McpBridgeUIStateWithLive chooseLevel: nil.
 	super tearDown.! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 3/Sep/2026 20:55:58'!
@@ -123,15 +178,15 @@ testStartOnMakesServerReachableViaTcp
 	self assert: clientSocket isConnected! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 5/Sep/2026 09:00:00'!
-testProtocolVersionIsFour
+testProtocolVersionIsFive
 	"Given the McpBridgeConnection class"
 	| version |
 
 	"When asking for its protocol version"
 	version := McpBridgeConnection protocolVersion.
 
-	"Then it is 4, so an older package fails the handshake with protocol_mismatch"
-	self assert: version = 4! !
+	"Then it is 5, so an older package fails the handshake with protocol_mismatch"
+	self assert: version = 5! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 3/Sep/2026 20:55:58'!
 testStartOnBindsOnlyToLoopback
@@ -213,11 +268,11 @@ testHandshakeRequestGetsSuccessResponse
 	self assert: clientSocket isConnected.
 
 	"When the client sends the handshake request line"
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 
 	"Then the client receives the handshake success response line"
 	response := clientSocket receiveDataTimeout: 2.
-	expectedJson := '{"ok": true, "result": {"protocol_version": 4}}', String lfString.
+	expectedJson := '{"ok": true, "result": {"protocol_version": 5}}', String lfString.
 	self assert: response equals: expectedJson! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 3/Sep/2026 20:55:58'!
@@ -237,7 +292,7 @@ testHandshakeRequestWithMismatchedVersionGetsProtocolMismatchError
 
 	"Then the client receives a protocol_mismatch error response line naming both versions"
 	response := clientSocket receiveDataTimeout: 2.
-	expectedJson := '{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 4, got 2"}}', String lfString.
+	expectedJson := '{"ok": false, "error": {"code": "protocol_mismatch", "message": "protocol version mismatch: expected 5, got 2"}}', String lfString.
 	self assert: response equals: expectedJson! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 3/Sep/2026 20:55:58'!
@@ -251,9 +306,9 @@ testMalformedJsonAfterHandshakeGetsInvalidRequestError
 		port: 17896.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	expectedJson := '{"ok": true, "result": {"protocol_version": 4}}', String lfString.
+	expectedJson := '{"ok": true, "result": {"protocol_version": 5}}', String lfString.
 	self assert: response equals: expectedJson.
 
 	"When the client then sends a line of malformed JSON"
@@ -295,9 +350,9 @@ testUnrecognizedOpAfterHandshakeGetsInvalidRequestError
 		port: 17897.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	expectedJson := '{"ok": true, "result": {"protocol_version": 4}}', String lfString.
+	expectedJson := '{"ok": true, "result": {"protocol_version": 5}}', String lfString.
 	self assert: response equals: expectedJson.
 
 	"When the client then sends a well-formed request naming an unrecognized operation"
@@ -319,9 +374,9 @@ testListCategoriesRequestGetsSortedCategoryList
 		port: 17899.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_categories request"
 	clientSocket sendData: '{"op": "list_categories", "params": {}}', String lfString.
@@ -346,9 +401,9 @@ testGetVmVersionRequestGetsVmVersionString
 		port: 17930.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_vm_version request"
 	clientSocket sendData: '{"op": "get_vm_version", "params": {}}', String lfString.
@@ -373,9 +428,9 @@ testGetPlatformNameRequestGetsPlatformNameString
 		port: 17931.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_platform_name request"
 	clientSocket sendData: '{"op": "get_platform_name", "params": {}}', String lfString.
@@ -399,9 +454,9 @@ testGetPlatformSubtypeRequestGetsPlatformSubtypeString
 		port: 17932.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_platform_subtype request"
 	clientSocket sendData: '{"op": "get_platform_subtype", "params": {}}', String lfString.
@@ -425,9 +480,9 @@ testGetLoadedModulesRequestGetsBuiltinAndLoadedArrays
 		port: 17933.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_loaded_modules request"
 	clientSocket sendData: '{"op": "get_loaded_modules", "params": {}}', String lfString.
@@ -458,9 +513,9 @@ testNewOpsShareSessionWithExistingOnes
 		port: 17934.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 	secondSocket := Socket newTCP.
 	[
 		"When a second connection B connects while A is active"
@@ -492,9 +547,9 @@ testFourVmFactOpsLeaveImageStateUnchanged
 		port: 17935.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends get_vm_version, get_platform_name, get_platform_subtype and get_loaded_modules"
 	#('get_vm_version' 'get_platform_name' 'get_platform_subtype' 'get_loaded_modules') do: [:op |
@@ -518,9 +573,9 @@ testListClassesRequestGetsSortedClassListForCategory
 		port: 17900.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_classes request for an existing category"
 	clientSocket sendData: '{"op": "list_classes", "params": {"category": "MCP-Bridge"}}', String lfString.
@@ -530,7 +585,7 @@ testListClassesRequestGetsSortedClassListForCategory
 	decoded := Json readFrom: (ReadStream on: response).
 	self assert: (decoded at: 'ok') equals: true.
 	result := decoded at: 'result'.
-	self assert: result asArray equals: #('McpBridgeConnection' 'McpBridgeConnectionQueue' 'McpBridgeServer' 'McpBridgeSharedWorkspace')! !
+	self assert: result asArray equals: #('McpBridgeConnection' 'McpBridgeConnectionQueue' 'McpBridgeServer' 'McpBridgeSharedWorkspace' 'McpBridgeUISnapshot' 'McpBridgeUIState')! !
 
 !McpBridgeTests methodsFor: 'tests' stamp: 'jlp 3/Sep/2026 20:55:58'!
 testListClassesRequestForNonexistentCategoryGetsNotFoundError
@@ -543,9 +598,9 @@ testListClassesRequestForNonexistentCategoryGetsNotFoundError
 		port: 17901.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_classes request naming a category that does not exist in the image"
 	clientSocket sendData: '{"op": "list_classes", "params": {"category": "NotARealCategory12345"}}', String lfString.
@@ -566,9 +621,9 @@ testListProtocolsRequestGetsInstanceAndClassSideProtocolLists
 		port: 17902.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_protocols request for an existing class"
 	clientSocket sendData: '{"op": "list_protocols", "params": {"class": "McpBridgeConnection"}}', String lfString.
@@ -596,9 +651,9 @@ testListProtocolsRequestForNonexistentClassGetsNotFoundError
 		port: 17903.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_protocols request naming a class that does not exist in the image"
 	clientSocket sendData: '{"op": "list_protocols", "params": {"class": "NotARealClass12345"}}', String lfString.
@@ -619,9 +674,9 @@ testListMethodsRequestGetsSortedMethodListForClassProtocolAndSide
 		port: 17904.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_methods request for an existing class, protocol and side"
 	clientSocket sendData: '{"op": "list_methods", "params": {"class": "McpBridgeConnection", "protocol": "private", "side": "instance"}}', String lfString.
@@ -645,9 +700,9 @@ testListMethodsRequestForNonexistentClassOrInvalidSideGetsNotFoundError
 		port: 17905.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends a list_methods request naming a class that does not exist in the image"
 	clientSocket sendData: '{"op": "list_methods", "params": {"class": "NotARealClass12345", "protocol": "private", "side": "instance"}}', String lfString.
@@ -676,9 +731,9 @@ testListMethodsRequestForNonexistentProtocolGetsNotFoundErrorNotEmptyList
 		port: 17914.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends a list_methods request for an existing class and side, but a protocol name that does not exist on it"
 	clientSocket sendData: '{"op": "list_methods", "params": {"class": "McpBridgeConnection", "protocol": "NotARealProtocol12345", "side": "instance"}}', String lfString.
@@ -702,9 +757,9 @@ testGetMethodSourceRequestGetsMethodSourceText
 		port: 17906.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_method_source request for an existing class, selector and side"
 	clientSocket sendData: '{"op": "get_method_source", "params": {"class": "McpBridgeConnection", "selector": "setSocket:", "side": "instance"}}', String lfString.
@@ -728,9 +783,9 @@ testGetClassDefinitionRequestGetsClassDefinitionFields
 		port: 17908.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_class_definition request for an existing class"
 	clientSocket sendData: '{"op": "get_class_definition", "params": {"class": "McpBridgeConnection"}}', String lfString.
@@ -756,9 +811,9 @@ testGetMethodSourceRequestForInstanceOnlySelectorOnClassSideGetsNotFoundError
 		port: 17907.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends a get_method_source request for a selector that only exists on the instance side, but names side: class"
 	clientSocket sendData: '{"op": "get_method_source", "params": {"class": "McpBridgeConnection", "selector": "setSocket:", "side": "class"}}', String lfString.
@@ -779,9 +834,9 @@ testGetClassDefinitionRequestForNonexistentClassGetsNotFoundError
 		port: 17909.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_class_definition request naming a class that does not exist in the image"
 	clientSocket sendData: '{"op": "get_class_definition", "params": {"class": "NotARealClass12345"}}', String lfString.
@@ -802,9 +857,9 @@ testGetClassCommentRequestGetsClassCommentText
 		port: 17910.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_class_comment request for a class with a comment set"
 	clientSocket sendData: '{"op": "get_class_comment", "params": {"class": "McpBridgeServer"}}', String lfString.
@@ -827,9 +882,9 @@ testGetClassCommentRequestForNonexistentClassGetsNotFoundError
 		port: 17911.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_class_comment request naming a class that does not exist in the image"
 	clientSocket sendData: '{"op": "get_class_comment", "params": {"class": "NotARealClass12345"}}', String lfString.
@@ -850,9 +905,9 @@ testGetClassCommentRequestForUncommentedClassGetsNullResult
 		port: 17912.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a get_class_comment request for a class that exists but has no comment set"
 	clientSocket sendData: '{"op": "get_class_comment", "params": {"class": "McpBridgeConnectionQueue"}}', String lfString.
@@ -892,9 +947,9 @@ testActiveConnectionSurvivesPastInactivityTimeoutWhenRequestsKeepArriving
 		port: 17913.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends two more requests, each within the timeout window of the previous one, but whose combined elapsed time exceeds the timeout"
 	(Delay forMilliseconds: 200) wait.
@@ -933,9 +988,9 @@ testListImplementorsOfRequestGetsSortedMethodReferenceArray
 		port: 17915.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request for a widely-implemented selector"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "setSocket:"}}', String lfString.
@@ -994,9 +1049,9 @@ testListImplementorsOfRequestGetsFullSortedArrayAcrossMultipleReadChunks
 		port: 17916.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request for a selector implemented across many real classes in the image, large enough that the response exceeds a single 2000-byte socket read"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "printOn:"}}', String lfString.
@@ -1027,9 +1082,9 @@ testListSendersOfRequestGetsMethodReferenceArrayNamingTheSender
 		port: 17917.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_senders_of request for a selector known to be referenced by another method's body"
 	clientSocket sendData: '{"op": "list_senders_of", "params": {"selector": "setSocket:"}}', String lfString.
@@ -1055,9 +1110,9 @@ testListImplementorsOfRequestForUnknownSelectorGetsEmptyArray
 		port: 17918.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request for a selector that does not exist anywhere in the image"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "thisSelectorDoesNotExistAnywhereInThisImage12345"}}', String lfString.
@@ -1079,9 +1134,9 @@ testListSendersOfRequestForUnknownSelectorGetsEmptyArray
 		port: 17919.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_senders_of request for a selector that does not exist anywhere in the image"
 	clientSocket sendData: '{"op": "list_senders_of", "params": {"selector": "thisSelectorDoesNotExistAnywhereInThisImage12345"}}', String lfString.
@@ -1103,9 +1158,9 @@ testListImplementorsOfRequestWithMissingSelectorGetsInvalidRequestError
 		port: 17920.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request with no selector param at all"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {}}', String lfString.
@@ -1127,9 +1182,9 @@ testListSendersOfRequestWithMissingSelectorGetsInvalidRequestError
 		port: 17921.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_senders_of request with no selector param at all"
 	clientSocket sendData: '{"op": "list_senders_of", "params": {}}', String lfString.
@@ -1151,9 +1206,9 @@ testListImplementorsOfResultRowChainsDirectlyIntoGetMethodSource
 		port: 17922.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends a list_implementors_of request, decodes the single-entry result, and then sends a second get_method_source request built literally from that row's class/selector/side values, not hardcoded literals"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "setSocket:"}}', String lfString.
@@ -1183,9 +1238,9 @@ testListSendersOfRequestMatchesLiteralReferenceNotJustSends
 		port: 17923.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_senders_of request for a selector that appears only as a bare literal inside a nested literal array, never as an actual message send"
 	clientSocket sendData: '{"op": "list_senders_of", "params": {"selector": "zzzFixtureSelectorNeverSentNorImplemented"}}', String lfString.
@@ -1211,9 +1266,9 @@ testListImplementorsOfSelectorMatchingIsCaseSensitive
 		port: 17924.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request for a wrong-case version of the real, known-implemented selector setSocket: (capital S instead of lowercase)"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "SetSocket:"}}', String lfString.
@@ -1235,9 +1290,9 @@ testListImplementorsOfRequestReportsSameSelectorOnBothSidesAsTwoRows
 		port: 17925.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_implementors_of request for a selector implemented under the identical name on both the instance side and the class side of McpBridgeTests"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "zzzFixtureSelectorOnBothSides"}}', String lfString.
@@ -1268,9 +1323,9 @@ testGetMethodSourceForStaleImplementorsRowGetsOrdinaryNotFoundError
 		port: 17926.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client sends a list_implementors_of request, decodes the single real row, then builds a get_method_source request using that row's real class and side but a substituted, deliberately nonexistent selector -- simulating a row that has gone stale since it was listed, because the method it once named has since been removed"
 	clientSocket sendData: '{"op": "list_implementors_of", "params": {"selector": "setSocket:"}}', String lfString.
@@ -1314,9 +1369,9 @@ testListSendersOfRequestSortsBySelectorWithinSameClassAndSide
 		port: 17927.
 	clientSocket waitForConnectionFor: 2.
 	self assert: clientSocket isConnected.
-	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 4}}', String lfString.
+	clientSocket sendData: '{"op": "handshake", "params": {"protocol_version": 5}}', String lfString.
 	response := clientSocket receiveDataTimeout: 2.
-	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 4}}', String lfString).
+	self assert: response equals: ('{"ok": true, "result": {"protocol_version": 5}}', String lfString).
 
 	"When the client then sends a list_senders_of request for a made-up selector sent only by two fixture methods in the same class and side, differing only by selector name"
 	clientSocket sendData: '{"op": "list_senders_of", "params": {"selector": "zzzFixtureTieBreakTargetSelector"}}', String lfString.
@@ -2335,3 +2390,1376 @@ testRepliesWithOnlyLatinCharactersAreUtf8
 		assert: (self exchangeWithUI: '{"op": "list_classes", "params": {"category": "ZzzCategoría"}}')
 		isError: 'not_found'
 		message: 'category not found: ''ZzzCategoría'''! !
+
+!McpBridgeUIStateWithLive commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+I am the visibility setting of a later package that adds the level 'live'.!
+
+!McpBridgeUIStateWithLive class methodsFor: 'levels' stamp: 'claude 27/Dec/2026 12:00:00'!
+levels
+	^ super levels, #('live')! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+closeTestWindows
+	testWindows reverseDo: [ :each | self discardTestWindow: each ].
+	testWindows := OrderedCollection new! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+discardTestWindow: aSystemWindow
+	"Close without asking, and end the process a debugger stopped"
+	(aSystemWindow model isKindOf: Debugger) ifTrue: [
+		(aSystemWindow model instVarNamed: 'interruptedProcess') ifNotNil: [ :process | process terminate ]].
+	aSystemWindow allMorphsDo: [ :each | (each isKindOf: InnerTextMorph) ifTrue: [ each hasUnacceptedEdits: false ]].
+	aSystemWindow isInWorld ifTrue: [ aSystemWindow delete ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLevelsAreOrderedLowestFirst
+	self assert: McpBridgeUIState levels asArray equals: #('off' 'layout' 'context' 'text').
+	self assert: McpBridgeUIStateWithLive levels asArray equals: #('off' 'layout' 'context' 'text' 'live')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLevelIsTheHighestWhenNeverChosen
+	McpBridgeUIState chooseLevel: nil.
+	self assert: McpBridgeUIState level equals: 'text'.
+	self assert: McpBridgeUIStateWithLive level equals: 'live'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testChosenLevelIsKept
+	McpBridgeUIState chooseLevel: 'context'.
+	self assert: McpBridgeUIState level equals: 'context'.
+	McpBridgeUIStateWithLive chooseLevel: 'text'.
+	self assert: McpBridgeUIStateWithLive level equals: 'text'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testUnknownChosenLevelGivesTheHighest
+	"An older package loaded after a newer one does not know its level"
+	McpBridgeUIState chooseLevel: 'live'.
+	self assert: McpBridgeUIState level equals: 'text'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLevelIncludesTheLevelsBelowIt
+	self assert: (McpBridgeUIState level: 'context' includes: 'layout').
+	self assert: (McpBridgeUIState level: 'context' includes: 'context').
+	self deny: (McpBridgeUIState level: 'context' includes: 'text').
+	self deny: (McpBridgeUIState level: 'off' includes: 'layout').
+	self assert: (McpBridgeUIStateWithLive level: 'live' includes: 'text')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLevelIsKeptWhenTheServerRestarts
+	McpBridgeUIState chooseLevel: 'layout'.
+	McpBridgeServer startOn: 17970.
+	McpBridgeServer stop.
+	self assert: McpBridgeUIState level equals: 'layout'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWorldMenuEntryShowsTheLevel
+	| options entry |
+	McpBridgeUIState chooseLevel: 'context'.
+	options := McpBridgeUIState worldMenuOptions.
+	self assert: options size equals: 1.
+	entry := options first.
+	self assert: (entry at: #label) equals: 'Agent visibility: context'.
+	self assert: (entry at: #object) equals: McpBridgeUIState.
+	self assert: (entry at: #selector) equals: #offerLevelMenu.
+	self deny: (entry includesKey: #submenuOf).
+	"After Restore Display, which is item 30 of group 20"
+	self assert: (entry at: #itemGroup) equals: 20.
+	self assert: (entry at: #itemOrder) > 30.
+	self assert: ((Smalltalk allClassesImplementing: #worldMenuOptions) includes: McpBridgeUIState class)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLevelMenuOffersEveryLevelWithTheCurrentOneMarked
+	| items |
+	McpBridgeUIState chooseLevel: 'context'.
+	items := McpBridgeUIState levelMenu items.
+	self assert: items size equals: 4.
+	items with: McpBridgeUIState levels do: [ :item :level |
+		self assert: (item instVarNamed: 'contentString') equals:
+			(level = 'context' ifTrue: [ '<on>' ] ifFalse: [ '<off>' ]), (McpBridgeUIState descriptionOf: level).
+		self assert: (item instVarNamed: 'target') equals: McpBridgeUIState.
+		self assert: (item instVarNamed: 'selector') equals: #chooseLevel:.
+		self assert: (item instVarNamed: 'arguments') asArray equals: { level }].
+	self assert: ((McpBridgeUIState descriptionOf: 'text') beginsWith: 'text')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state level' stamp: 'claude 27/Dec/2026 12:00:00'!
+testChoosingALevelInTheMenuAppliesIt
+	| item |
+	McpBridgeUIState chooseLevel: nil.
+	item := McpBridgeUIState levelMenu items detect: [ :each | (each instVarNamed: 'arguments') first = 'layout' ].
+	item invokeWithEvent: nil.
+	self assert: McpBridgeUIState level equals: 'layout'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWindowIdsAreStableAndDistinct
+	| a b idA |
+	a := Object new.
+	b := Object new.
+	idA := McpBridgeUIState windowIdFor: a.
+	self assert: (idA beginsWith: 'w').
+	self assert: (McpBridgeUIState windowIdFor: a) equals: idA.
+	self deny: (McpBridgeUIState windowIdFor: b) = idA! !
+
+!McpBridgeTests methodsFor: 'tests - ui state ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFrameIdsAreDistinctFromWindowIds
+	| a frameId |
+	a := Object new.
+	frameId := McpBridgeUIState frameIdFor: a.
+	self assert: (frameId beginsWith: 'f').
+	self assert: (McpBridgeUIState frameIdFor: a) equals: frameId.
+	self deny: ((McpBridgeUIState windowIdFor: a) allButFirst) = frameId allButFirst! !
+
+!McpBridgeTests methodsFor: 'tests - ui state ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+testIdsAreNotReusedAfterTheCounterIsLost
+	"As when the package is removed and loaded again"
+	| before after |
+	before := McpBridgeUIState windowIdFor: Object new.
+	McpBridgeUIState instVarNamed: 'lastId' put: nil.
+	after := McpBridgeUIState windowIdFor: Object new.
+	self assert: after allButFirst asNumber > before allButFirst asNumber! !
+
+!McpBridgeTests methodsFor: 'tests - ui state ids' stamp: 'claude 27/Dec/2026 12:00:00'!
+testIdRegistriesDoNotKeepObjectsAlive
+	| registry weak |
+	weak := WeakArray with: Object new.
+	McpBridgeUIState windowIdFor: weak first.
+	registry := McpBridgeUIState instVarNamed: 'windowIds'.
+	self assert: (registry includesKey: weak first).
+	Smalltalk garbageCollect.
+	(Delay forMilliseconds: 100) wait.
+	Smalltalk garbageCollect.
+	self assert: weak first isNil! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+worldWindows
+	^ SystemWindow windowsIn: UISupervisor ui satisfying: [ :each | true ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+openTestWindow: aBlock
+	"Answer the window aBlock opens, which tearDown closes"
+	| before window |
+	before := self worldWindows.
+	aBlock value.
+	window := self worldWindows detect: [ :each | (before includes: each) not ].
+	testWindows add: window.
+	^ window! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+openWorkspace: aString
+	^ self openTestWindow: [ Workspace new contents: aString; openLabel: 'Test workspace' ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+snapshotAt: aLevel
+	^ self outcomeOf: [ :answer :refuse |
+		McpBridgeUISnapshot takeAt: aLevel in: UISupervisor ui answering: answer refusing: refuse ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+entryFor: aWindow in: aSnapshot
+	| id |
+	id := McpBridgeUIState windowIdFor: aWindow.
+	^ (aSnapshot at: 'windows') detect: [ :each | (each at: 'id') = id ] ifNone: [ nil ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+entryFor: aWindow at: aLevel
+	^ self entryFor: aWindow in: (self snapshotAt: aLevel)! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+idsInSnapshotOf: someWindows at: aLevel
+	"The ids of someWindows, in the order the snapshot lists them"
+	| ids |
+	ids := someWindows collect: [ :each | McpBridgeUIState windowIdFor: each ].
+	^ (((self snapshotAt: aLevel) at: 'windows') collect: [ :each | each at: 'id' ]) select: [ :each | ids includes: each ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+focus: aMorph
+	UISupervisor ui activeHand newKeyboardFocus: aMorph! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+focusedPaneAfterFocusing: aMorph
+	| focus |
+	self focus: aMorph.
+	focus := (self snapshotAt: 'layout') at: 'focus'.
+	self assert: (focus at: 'window') equals: (McpBridgeUIState windowIdFor: aMorph owningWindow).
+	^ focus at: 'pane'! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+listOf: aWindow getting: aSelector
+	^ (self allMorphsOf: aWindow) detect: [ :each |
+		((each isKindOf: PluggableListMorph) or: [ each isKindOf: HierarchicalListMorph ]) and: [
+			(each instVarNamed: 'getListSelector') = aSelector ]]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+textPanesOf: aWindow
+	^ (self allMorphsOf: aWindow) select: [ :each | each isKindOf: TextModelMorph ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testLayoutSnapshotHasOnlyLayoutFields
+	| snapshot entry window |
+	window := self openWorkspace: 'a'.
+	snapshot := self snapshotAt: 'layout'.
+	self assert: snapshot keys asArray equals: #('level' 'levels' 'windows' 'active_window' 'focus').
+	self assert: (snapshot at: 'level') equals: 'layout'.
+	self assert: (snapshot at: 'levels') asArray equals: McpBridgeUIState levels asArray.
+	entry := self entryFor: window in: snapshot.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'agent_workspace')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWindowsAreListedFrontToBack
+	| first second |
+	first := self openWorkspace: 'a'.
+	second := self openWorkspace: 'b'.
+	self assert: (self idsInSnapshotOf: { first. second } at: 'layout') asArray
+		equals: { McpBridgeUIState windowIdFor: second. McpBridgeUIState windowIdFor: first }.
+	first activate.
+	self assert: (self idsInSnapshotOf: { first. second } at: 'layout') asArray
+		equals: { McpBridgeUIState windowIdFor: first. McpBridgeUIState windowIdFor: second }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testCollapsedWindowsKeepTheirPlace
+	| first second third |
+	first := self openWorkspace: 'a'.
+	second := self openWorkspace: 'b'.
+	third := self openWorkspace: 'c'.
+	second collapse.
+	self assert: (self idsInSnapshotOf: { first. second. third } at: 'layout') asArray
+		equals: ({ third. second. first } collect: [ :each | McpBridgeUIState windowIdFor: each ]).
+	self assert: ((self entryFor: second at: 'layout') at: 'collapsed').
+	self deny: ((self entryFor: first at: 'layout') at: 'collapsed')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testMorphsThatAreNotWindowsAreNotListed
+	| box menu count |
+	count := ((self snapshotAt: 'layout') at: 'windows') size.
+	box := BoxMorph new.
+	menu := MenuMorph entitled: 'A menu'.
+	[
+		UISupervisor ui addMorphFront: box; addMorphFront: menu.
+		self assert: ((self snapshotAt: 'layout') at: 'windows') size equals: count
+	] ensure: [ box delete. menu delete ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testAWorldWithoutWindowsGivesNoWindows
+	| snapshot |
+	snapshot := self outcomeOf: [ :answer :refuse |
+		McpBridgeUISnapshot takeAt: 'layout' in: WorldMorph new answering: answer refusing: refuse ].
+	self assert: (snapshot at: 'windows') isEmpty.
+	self assert: (snapshot at: 'active_window') isNil.
+	self assert: (snapshot at: 'focus') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWindowTitleIdAndClass
+	| window entry |
+	window := self openWorkspace: 'a'.
+	window setLabel: 'OrderedCollection>>add: is failing'.
+	entry := self entryFor: window at: 'layout'.
+	self assert: (entry at: 'title') equals: 'OrderedCollection>>add: is failing'.
+	self assert: (entry at: 'window_class') equals: 'WorkspaceWindow'.
+	self assert: ((entry at: 'id') beginsWith: 'w')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWindowIdsAreStableAndNewForAReopenedWindow
+	| window id |
+	window := self openWorkspace: 'a'.
+	id := (self entryFor: window at: 'layout') at: 'id'.
+	self assert: ((self entryFor: window at: 'layout') at: 'id') equals: id.
+	window collapse.
+	self assert: ((self entryFor: window at: 'layout') at: 'id') equals: id.
+	self discardTestWindow: window.
+	window := self openWorkspace: 'a'.
+	self deny: ((self entryFor: window at: 'layout') at: 'id') = id! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testKindsOfWindows
+	| kindAndClass |
+	kindAndClass := [ :aBlock | | entry |
+		entry := self entryFor: (self openTestWindow: aBlock) at: 'layout'.
+		{ entry at: 'kind'. entry at: 'window_class' } ].
+	self assert: (kindAndClass value: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ]) equals: #('Browser' 'BrowserWindow').
+	self assert: (kindAndClass value: [ HierarchyBrowserWindow onClass: OrderedCollection selector: #add: ]) equals: #('Browser' 'HierarchyBrowserWindow').
+	self assert: (kindAndClass value: [ MethodSetWindow openMessageList: (Smalltalk allImplementorsOf: #add:) label: 'Implementors of add:' ]) equals: #('Browser' 'MethodSetWindow').
+	self assert: (kindAndClass value: [ ProtocolBrowserWindow openFullProtocolForClass: Point ]) equals: #('Browser' 'ProtocolBrowserWindow').
+	self assert: (kindAndClass value: [ MessageNamesWindow open: MessageNames new label: 'Message names' ]) equals: #('Browser' 'MessageNamesWindow').
+	self assert: (kindAndClass value: [ CodeFileBrowserWindow new openInWorld ]) equals: #('Other' 'CodeFileBrowserWindow').
+	self assert: (kindAndClass value: [ Inspector openOn: 3 @ 4 ]) equals: #('Inspector' 'InspectorWindow').
+	self assert: (kindAndClass value: [ Workspace new openLabel: 'A workspace' ]) equals: #('Workspace' 'WorkspaceWindow').
+	self assert: (kindAndClass value: [ SystemWindow new openInWorld ]) equals: #('Other' 'SystemWindow').
+	self assert: (kindAndClass value: [ Debugger openDebugging: [ 3 + 4 ] label: 'A debugger' ]) equals: #('Debugger' 'DebuggerWindow').
+	self assert: (kindAndClass value: [ self openNotifier ]) equals: #('Debugger' 'PreDebugWindow')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTranscriptWindowKind
+	| window entry |
+	window := self worldWindows detect: [ :each | each isKindOf: TranscriptWindow ] ifNone: [
+		self openTestWindow: [ Transcript open ]].
+	entry := self entryFor: window at: 'layout'.
+	self assert: (entry at: 'kind') equals: 'Transcript'.
+	self assert: (entry at: 'window_class') equals: 'TranscriptWindow'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testDebuggerWindowsTellNotifiers
+	| full notifier |
+	full := self openTestWindow: [ Debugger openDebugging: [ 3 + 4 ] label: 'A debugger' ].
+	notifier := self openTestWindow: [ self openNotifier ].
+	self deny: ((self entryFor: full at: 'layout') at: 'notifier').
+	self assert: ((self entryFor: notifier at: 'layout') at: 'notifier').
+	self assert: (self entryFor: full at: 'layout') keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'notifier')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testOnlyTheSharedWorkspaceIsTheAgentWorkspace
+	| other |
+	other := self openWorkspace: 'a'.
+	self appendShared: 'b'.
+	self deny: ((self entryFor: other at: 'layout') at: 'agent_workspace').
+	self assert: ((self entryFor: self sharedWindow at: 'layout') at: 'agent_workspace').
+	self assert: ((self entryFor: self sharedWindow at: 'layout') at: 'kind') equals: 'Workspace'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testOtherKindsHaveNoKindFields
+	| entry |
+	entry := self entryFor: (self openTestWindow: [ Inspector openOn: 3 @ 4 ]) at: 'layout'.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testActiveWindowIsTheTopWindow
+	| first second |
+	first := self openWorkspace: 'a'.
+	second := self openWorkspace: 'b'.
+	first activate.
+	self assert: ((self snapshotAt: 'layout') at: 'active_window') equals: (McpBridgeUIState windowIdFor: first).
+	second activate.
+	self assert: ((self snapshotAt: 'layout') at: 'active_window') equals: (McpBridgeUIState windowIdFor: second)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNoFocusOutsideAWindow
+	self openWorkspace: 'a'.
+	self focus: UISupervisor ui.
+	self assert: ((self snapshotAt: 'layout') at: 'focus') isNil.
+	self focus: nil.
+	self assert: ((self snapshotAt: 'layout') at: 'focus') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusInAWorkspace
+	| window |
+	window := self openWorkspace: 'a'.
+	self assert: (self focusedPaneAfterFocusing: (self paneOf: window) innerTextMorph) equals: 'text'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPanesOfABrowser
+	| window |
+	window := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #systemCategoryRoots)) equals: 'categories'.
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #classItems)) equals: 'classes'.
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #messageCategoryList)) equals: 'protocols'.
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #messageList)) equals: 'methods'.
+	self assert: (self focusedPaneAfterFocusing: (window instVarNamed: 'codePane') innerTextMorph) equals: 'code'.
+	"The annotation and comment panes have no name"
+	self assert: (self focusedPaneAfterFocusing: ((self textPanesOf: window) detect: [ :each | each ~~ (window instVarNamed: 'codePane') ]) innerTextMorph) isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPanesOfAMethodList
+	| window |
+	window := self openTestWindow: [ MethodSetWindow openMessageList: (Smalltalk allImplementorsOf: #add:) label: 'Implementors of add:' ].
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #messageList)) equals: 'methods'.
+	self assert: (self focusedPaneAfterFocusing: (window instVarNamed: 'codePane') innerTextMorph) equals: 'code'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPanesOfADebugger
+	| window |
+	window := self openTestWindow: [ Debugger openDebugging: [ 3 + 4 ] label: 'A debugger' ].
+	#(#stackList 'stack' #codePane 'code' #receiverInspector 'receiver_fields' #receiverInspectorText 'receiver_value'
+		#contextVariableInspector 'context_fields' #contextVariableInspectorText 'context_value') pairsDo: [ :variable :name | | pane |
+		pane := window instVarNamed: variable.
+		(pane isKindOf: TextModelMorph) ifTrue: [ pane := pane innerTextMorph ].
+		self assert: (self focusedPaneAfterFocusing: pane) equals: name ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPaneOfANotifier
+	| window |
+	window := self openTestWindow: [ self openNotifier ].
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #contextStackList)) equals: 'stack'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPanesOfAnInspector
+	| window texts |
+	window := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	texts := self textPanesOf: window.
+	self assert: (self focusedPaneAfterFocusing: (self listOf: window getting: #fieldList)) equals: 'fields'.
+	self assert: (self focusedPaneAfterFocusing: (texts detect: [ :each | (each model instVarNamed: 'textGetter') = #acceptedContents ]) innerTextMorph) equals: 'value'.
+	self assert: (self focusedPaneAfterFocusing: (texts detect: [ :each | (each model instVarNamed: 'textGetter') isNil ]) innerTextMorph) equals: 'code'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state layout' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFocusedPanesOfAnOtherWindowAreNumberedInReadingOrder
+	| window top bottom list |
+	window := self openTestWindow: [ self openOtherWindow ].
+	top := (self textPanesOf: window) detect: [ :each | each model actualContents asString = 'top' ].
+	bottom := (self textPanesOf: window) detect: [ :each | each model actualContents asString = 'bottom' ].
+	list := (self allMorphsOf: window) detect: [ :each | each isKindOf: PluggableListMorph ].
+	self assert: (self focusedPaneAfterFocusing: top innerTextMorph) equals: 'text'.
+	self assert: (self focusedPaneAfterFocusing: bottom innerTextMorph) equals: 'text2'.
+	self assert: (self focusedPaneAfterFocusing: list) isNil! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+openNotifier
+	^ PreDebugWindow open: (Debugger newDebugging: [ 3 + 4 ]) label: 'A notifier' message: nil! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+openOtherWindow
+	"A window of no known kind: a list, then two text panes, the second below the first"
+	| window |
+	window := SystemWindow new.
+	window setLabel: 'Other window'.
+	window layoutMorph
+		addMorph: (PluggableListMorph withModel: (Inspector inspect: 3 @ 4) listGetter: #fieldList indexGetter: #selectionIndex indexSetter: #toggleIndex:) proportionalHeight: 0.2;
+		addMorph: (TextModelMorph withText: 'top') proportionalHeight: 0.4;
+		addMorph: (TextModelMorph withText: 'bottom') proportionalHeight: 0.4.
+	window openInWorld.
+	window morphExtent: 400 @ 400.
+	window allMorphsDo: [ :each | each layoutSubmorphsIfNeeded ].
+	^ window! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+allMorphsOf: aMorph
+	| all |
+	all := OrderedCollection new.
+	aMorph allMorphsDo: [ :each | all add: each ].
+	^ all! !
+
+!McpBridgeUITestSubject commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+My methods leave frames on the stack of a process that suspends itself, for a debugger to show.!
+
+!McpBridgeUITestSubject methodsFor: 'suspending' stamp: 'claude 27/Dec/2026 12:00:00'!
+suspendAfter: aNumber
+	aNumber = 0 ifTrue: [
+		Processor activeProcess suspend.
+		^ 0 ].
+	^ (self suspendAfter: aNumber - 1) + 1! !
+
+!McpBridgeUITestSubject methodsFor: 'suspending' stamp: 'claude 27/Dec/2026 12:00:00'!
+suspendInBlock
+	#(1) do: [ :each | self suspendAfter: 0 ]! !
+
+!McpBridgeUITestSubject class methodsFor: 'suspending' stamp: 'claude 27/Dec/2026 12:00:00'!
+suspendAfter: aNumber
+	^ (self new suspendAfter: aNumber) + 0! !
+
+!McpBridgeHostileObject commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+Once armed, I fail and count every printOn:, class, name and size sent to me or to my class, as user code that must never run during a snapshot. Unarmed, I behave as usual.!
+
+!McpBridgeHostileObject class methodsFor: 'arming' stamp: 'claude 27/Dec/2026 12:00:00'!
+strike
+	armed == true ifFalse: [ ^ self ].
+	calls := (calls ifNil: [ 0 ]) + 1.
+	self error: 'user code ran'! !
+
+!McpBridgeHostileObject class methodsFor: 'arming' stamp: 'claude 27/Dec/2026 12:00:00'!
+armedDuring: aBlock
+	"Answer how many times user code ran"
+	calls := 0.
+	armed := true.
+	aBlock ensure: [ armed := false ].
+	^ calls! !
+
+!McpBridgeHostileObject methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+printOn: aStream
+	self class strike.
+	super printOn: aStream! !
+
+!McpBridgeHostileObject methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+class
+	McpBridgeHostileObject strike.
+	^ super class! !
+
+!McpBridgeHostileObject methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+name
+	McpBridgeHostileObject strike.
+	^ 'a hostile object'! !
+
+!McpBridgeHostileObject methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+size
+	McpBridgeHostileObject strike.
+	^ super size! !
+
+!McpBridgeHostileObject methodsFor: 'suspending' stamp: 'claude 27/Dec/2026 12:00:00'!
+suspendHere
+	Processor activeProcess suspend! !
+
+!McpBridgeHostileObject class methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+name
+	self strike.
+	^ super name! !
+
+!McpBridgeHostileObject class methodsFor: 'hostile' stamp: 'claude 27/Dec/2026 12:00:00'!
+printOn: aStream
+	self strike.
+	super printOn: aStream! !
+
+!McpBridgeFailingModel commentStamp: 'claude 27/Dec/2026 12:00:00' prior: 0!
+I stand in for the model of a tool window and fail at whatever I am asked.!
+
+!McpBridgeFailingModel methodsFor: 'failing' stamp: 'claude 27/Dec/2026 12:00:00'!
+doesNotUnderstand: aMessage
+	^ self error: 'this model cannot be read (simulated)'! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+debuggerOn: aBlock label: aString
+	"Open a debugger on a process that runs aBlock until it suspends itself"
+	| process |
+	process := aBlock newProcess.
+	process priority: Processor activePriority + 1.
+	process resume.
+	^ self openTestWindow: [
+		Debugger new
+			process: process context: process suspendedContext;
+			openFullMorphicLabel: aString ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+framesOf: aWindow
+	^ (self entryFor: aWindow at: 'context') at: 'frames'! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+text: aString
+	^ OrderedDictionary new
+		at: 'text' put: aString;
+		at: 'truncated' put: false;
+		at: 'size' put: aString asUtf8Bytes size;
+		yourself! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testContextSnapshotAddsTheSelection
+	| snapshot window |
+	window := self openWorkspace: 'a'.
+	snapshot := self snapshotAt: 'context'.
+	self assert: snapshot keys asArray equals: #('level' 'levels' 'windows' 'active_window' 'focus' 'selection' 'selection_from' 'truncated').
+	self deny: (snapshot at: 'truncated').
+	"A workspace has no context fields of its own, only its panes"
+	self assert: (self entryFor: window in: snapshot) keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'agent_workspace' 'panes')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSelectionInTheFocusedPane
+	| window |
+	window := self openWorkspace: 'hello world'.
+	self focus: (self paneOf: window) innerTextMorph.
+	(self editorOf: window) selectFrom: 7 to: 11.
+	self assert: ((self snapshotAt: 'context') at: 'selection') equals: (self text: 'world').
+	self assert: ((self snapshotAt: 'layout') includesKey: 'selection') not! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNoSelectionForACursor
+	| window |
+	window := self openWorkspace: 'hello world'.
+	self focus: (self paneOf: window) innerTextMorph.
+	(self editorOf: window) selectFrom: 7 to: 6.
+	self assert: ((self snapshotAt: 'context') at: 'selection') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNoSelectionOutsideTheFocusedTextPane
+	"With a focus, no other pane gives the top-level selection"
+	| window inspector valuePane |
+	window := self openWorkspace: 'hello world'.
+	(self editorOf: window) selectFrom: 7 to: 11.
+	inspector := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	inspector model toggleIndex: 1.
+	self focus: (self listOf: inspector getting: #fieldList).
+	self assert: ((self snapshotAt: 'context') at: 'selection') isNil.
+	valuePane := (self textPanesOf: inspector) detect: [ :each | (each model instVarNamed: 'textGetter') = #acceptedContents ].
+	self focus: valuePane innerTextMorph.
+	valuePane innerTextMorph editor selectAll.
+	self assert: valuePane innerTextMorph editor hasSelection.
+	self assert: ((self snapshotAt: 'context') at: 'selection') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSelectionKeptAfterTheFocusLeaves
+	"With focusFollowsMouse, the hand releases the focus when the pointer leaves the pane, and the editor keeps its selection"
+	| window inner snapshot |
+	window := self openWorkspace: 'hello world'.
+	window activate.
+	inner := (self paneOf: window) innerTextMorph.
+	self focus: inner.
+	(self editorOf: window) selectFrom: 7 to: 11.
+	UISupervisor ui activeHand releaseKeyboardFocusIf: inner.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'focus') isNil.
+	self assert: (snapshot at: 'selection') equals: (self text: 'world')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSelectionFromNamesTheFocusedPane
+	| window snapshot |
+	window := self openWorkspace: 'hello world'.
+	self focus: (self paneOf: window) innerTextMorph.
+	(self editorOf: window) selectFrom: 7 to: 11.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (self selectionFromOf: snapshot) equals: { McpBridgeUIState windowIdFor: window. 'text' }.
+	(self editorOf: window) selectFrom: 7 to: 6.
+	self assert: ((self snapshotAt: 'context') at: 'selection_from') isNil.
+	self assert: ((self snapshotAt: 'layout') includesKey: 'selection_from') not! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testEveryTextPaneReportsItsSelection
+	| window panes |
+	window := self openTestWindow: [ self openOtherWindow ].
+	self select: 'ott' in: ((self textPanesOf: window) detect: [ :each | each model actualContents asString = 'bottom' ]).
+	self focus: nil.
+	self assert: ((self entryFor: window at: 'context') at: 'panes') equals: { self pane: 'text' selection: nil. self pane: 'text2' selection: 'ott' }.
+	"Also at text, next to the pane's text"
+	panes := self panesOf: window.
+	self assert: (panes second at: 'selection') equals: (self text: 'ott').
+	self assert: (panes second at: 'text') equals: 'bottom'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testPaneSelectionsDoNotNeedTheFocus
+	| first second |
+	first := self openWorkspace: 'hello world'.
+	second := self openWorkspace: 'another text'.
+	(self editorOf: first) selectFrom: 1 to: 5.
+	self focus: (self paneOf: second) innerTextMorph.
+	(self editorOf: second) selectFrom: 1 to: 7.
+	self assert: ((self entryFor: first at: 'context') at: 'panes') equals: { self pane: 'text' selection: 'hello' }.
+	self assert: ((self entryFor: second at: 'context') at: 'panes') equals: { self pane: 'text' selection: 'another' }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWithoutFocusTheSelectionComesFromTheActiveWindow
+	| first second snapshot |
+	first := self openWorkspace: 'hello world'.
+	second := self openWorkspace: 'another text'.
+	(self editorOf: first) selectFrom: 1 to: 5.
+	(self editorOf: second) selectFrom: 1 to: 7.
+	second activate.
+	self focus: nil.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') equals: (self text: 'another').
+	self assert: (self selectionFromOf: snapshot) equals: { McpBridgeUIState windowIdFor: second. 'text' }.
+	first activate.
+	self focus: nil.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') equals: (self text: 'hello').
+	self assert: (self selectionFromOf: snapshot) equals: { McpBridgeUIState windowIdFor: first. 'text' }.
+	"Only the active window: another window's selection is not used"
+	(self editorOf: first) selectFrom: 1 to: 0.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') isNil.
+	self assert: (snapshot at: 'selection_from') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWithoutFocusTheFirstPaneWithASelectionIsTaken
+	| window snapshot |
+	window := self openTestWindow: [ self openOtherWindow ].
+	self select: 'ott' in: ((self textPanesOf: window) detect: [ :each | each model actualContents asString = 'bottom' ]).
+	window activate.
+	self focus: nil.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') equals: (self text: 'ott').
+	self assert: (self selectionFromOf: snapshot) equals: { McpBridgeUIState windowIdFor: window. 'text2' }.
+	"In reading order, the pane above comes first"
+	self select: 'op' in: ((self textPanesOf: window) detect: [ :each | each model actualContents asString = 'top' ]).
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') equals: (self text: 'op').
+	self assert: (self selectionFromOf: snapshot) equals: { McpBridgeUIState windowIdFor: window. 'text' }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testValuePanesGiveNoSelectionWithoutFocus
+	| inspector valuePane snapshot |
+	inspector := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	inspector model toggleIndex: 1.
+	valuePane := (self textPanesOf: inspector) detect: [ :each | (each model instVarNamed: 'textGetter') = #acceptedContents ].
+	valuePane innerTextMorph editor selectAll.
+	self assert: valuePane innerTextMorph editor hasSelection.
+	inspector activate.
+	self focus: nil.
+	snapshot := self snapshotAt: 'context'.
+	self assert: (snapshot at: 'selection') isNil.
+	self assert: ((self entryFor: inspector in: snapshot) at: 'panes') equals: { self pane: 'code' selection: nil }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testBrowserContext
+	| entry |
+	entry := self entryFor: (self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ]) at: 'context'.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'category' 'class' 'side' 'protocol' 'selector' 'unaccepted_edits' 'panes').
+	self assert: (entry at: 'category') equals: 'Collections-Sequenceable'.
+	self assert: (entry at: 'class') equals: 'OrderedCollection'.
+	self assert: (entry at: 'side') equals: 'instance'.
+	self assert: (entry at: 'protocol') equals: 'adding'.
+	self assert: (entry at: 'selector') equals: 'add:'.
+	self deny: (entry at: 'unaccepted_edits')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testBrowserContextOnTheClassSide
+	| entry |
+	entry := self entryFor: (self openTestWindow: [ BrowserWindow fullOnClass: Point class selector: #x:y: ]) at: 'context'.
+	self assert: (entry at: 'class') equals: 'Point'.
+	self assert: (entry at: 'side') equals: 'class'.
+	self assert: (entry at: 'selector') equals: 'x:y:'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testBrowserWithNothingSelected
+	| entry |
+	entry := self entryFor: (self openTestWindow: [ BrowserWindow open: Browser new label: 'System Browser' ]) at: 'context'.
+	#('category' 'class' 'side' 'protocol' 'selector') do: [ :each |
+		self assert: (entry includesKey: each).
+		self assert: (entry at: each) isNil ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testMethodListContext
+	| window entry |
+	window := self openTestWindow: [
+		MethodSetWindow openMessageList: { MethodReference class: Point class selector: #x:y: } label: 'A method list' ].
+	window model messageListIndex: 1.
+	entry := self entryFor: window at: 'context'.
+	self assert: (entry at: 'kind') equals: 'Browser'.
+	self assert: (entry at: 'category') isNil.
+	self assert: (entry at: 'class') equals: 'Point'.
+	self assert: (entry at: 'side') equals: 'class'.
+	self assert: (entry at: 'protocol') isNil.
+	self assert: (entry at: 'selector') equals: 'x:y:'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testUnacceptedEditsOfABrowser
+	| window |
+	window := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	(window instVarNamed: 'codePane') innerTextMorph hasUnacceptedEdits: true.
+	self assert: ((self entryFor: window at: 'context') at: 'unaccepted_edits')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testBrowserNamesAClassRemovedSinceAndTheSourceIsNotFound
+	| class window entry stub |
+	class := Object subclass: #McpBridgeDoomedClass instanceVariableNames: '' classVariableNames: '' poolDictionaries: '' category: 'Tests-MCP-Bridge-Doomed'.
+	[
+		class compile: 'doomed ^ 1' classified: 'testing'.
+		window := self openTestWindow: [ BrowserWindow fullOnClass: class selector: #doomed ].
+		class removeFromSystem.
+		entry := self entryFor: window at: 'context'.
+		self assert: (entry at: 'class') equals: 'McpBridgeDoomedClass'.
+		self assert: (entry at: 'selector') equals: 'doomed'.
+		stub := McpBridgeRecordingSocketStub new.
+		(McpBridgeConnection on: stub) handleGetMethodSource: (Dictionary new
+			at: 'params' put: (Dictionary new
+				at: 'class' put: (entry at: 'class');
+				at: 'side' put: (entry at: 'side');
+				at: 'selector' put: (entry at: 'selector');
+				yourself);
+			yourself).
+		self assert: ((stub sent first at: 'error') at: 'code') equals: 'not_found'
+	] ensure: [
+		(Smalltalk includesKey: #McpBridgeDoomedClass) ifTrue: [ class removeFromSystem ].
+		SystemOrganization removeCategory: 'Tests-MCP-Bridge-Doomed' ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testDebuggerError
+	| block |
+	block := [ McpBridgeUITestSubject new suspendAfter: 0 ].
+	self assert: ((self entryFor: (self debuggerOn: block label: 'MessageNotUnderstood: UndefinedObject>>foo') at: 'context') at: 'error') equals: 'MessageNotUnderstood: UndefinedObject>>foo'.
+	self assert: ((self entryFor: (self debuggerOn: block label: 'Halt') at: 'context') at: 'error') equals: 'Halt'.
+	self assert: ((self entryFor: (self debuggerOn: block label: 'Debugger') at: 'context') at: 'error') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testDebuggerContext
+	| window entry frames |
+	window := self debuggerOn: [ McpBridgeUITestSubSubject new suspendAfter: 2 ] label: 'Halt'.
+	entry := self entryFor: window at: 'context'.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'notifier' 'error' 'frames' 'more_frames' 'selected_frame' 'unaccepted_edits' 'panes').
+	frames := entry at: 'frames'.
+	self assert: frames first keys asArray equals: #('index' 'id' 'method' 'class' 'side' 'selector' 'receiver_class' 'block').
+	1 to: 3 do: [ :i | | frame |
+		frame := frames at: i.
+		self assert: (frame at: 'index') equals: i.
+		self assert: (frame at: 'method') equals: 'McpBridgeUITestSubject>>suspendAfter:'.
+		self assert: (frame at: 'class') equals: 'McpBridgeUITestSubject'.
+		self assert: (frame at: 'side') equals: 'instance'.
+		self assert: (frame at: 'selector') equals: 'suspendAfter:'.
+		self assert: (frame at: 'receiver_class') equals: 'McpBridgeUITestSubSubject'.
+		self deny: (frame at: 'block') ].
+	self assert: ((frames at: 4) at: 'method') equals: 'McpBridgeTests>>testDebuggerContext'.
+	self assert: ((frames at: 4) at: 'block').
+	self assert: ((frames at: 4) at: 'receiver_class') equals: 'McpBridgeTests'.
+	self deny: (entry at: 'more_frames').
+	self assert: (entry at: 'selected_frame') equals: 1.
+	self deny: (entry at: 'unaccepted_edits')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testDebuggerFramesOfBlocksClassSideAndDoIts
+	| frames |
+	frames := self framesOf: (self debuggerOn: [ McpBridgeUITestSubject new suspendInBlock ] label: 'Halt').
+	self assert: ((frames at: 2) at: 'method') equals: 'McpBridgeUITestSubject>>suspendInBlock'.
+	self assert: ((frames at: 2) at: 'block').
+	self assert: ((frames at: 3) at: 'method') equals: 'SequenceableCollection>>do:'.
+	self assert: ((frames at: 3) at: 'receiver_class') equals: 'Array'.
+	frames := self framesOf: (self debuggerOn: [ McpBridgeUITestSubject suspendAfter: 0 ] label: 'Halt').
+	self assert: ((frames at: 2) at: 'method') equals: 'McpBridgeUITestSubject class>>suspendAfter:'.
+	self assert: ((frames at: 2) at: 'class') equals: 'McpBridgeUITestSubject'.
+	self assert: ((frames at: 2) at: 'side') equals: 'class'.
+	self assert: ((frames at: 2) at: 'receiver_class') equals: 'McpBridgeUITestSubject class'.
+	frames := self framesOf: (self debuggerOn: [ Compiler evaluate: 'McpBridgeUITestSubject new suspendAfter: 0' ] label: 'Halt').
+	self assert: ((frames at: 2) at: 'method') equals: 'UndefinedObject>>DoIt'.
+	self assert: ((frames at: 2) at: 'class') equals: 'UndefinedObject'.
+	self assert: ((frames at: 2) at: 'selector') equals: 'DoIt'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testAtMostAHundredFrames
+	| window entry |
+	window := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 150 ] label: 'Halt'.
+	entry := self entryFor: window at: 'context'.
+	self assert: (entry at: 'frames') size equals: Debugger defaultDebugStackSize.
+	self assert: (entry at: 'more_frames').
+	window model fullyExpandStack.
+	entry := self entryFor: window at: 'context'.
+	self assert: (entry at: 'frames') size equals: 100.
+	self assert: ((entry at: 'frames') last at: 'index') equals: 100.
+	self assert: (entry at: 'more_frames')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSelectedFrame
+	| window |
+	window := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 3 ] label: 'Halt'.
+	window model toggleContextStackIndex: 3.
+	self assert: ((self entryFor: window at: 'context') at: 'selected_frame') equals: 3.
+	window model instVarNamed: 'contextStackIndex' put: 0.
+	self assert: ((self entryFor: window at: 'context') at: 'selected_frame') isNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFrameIdsStayWhileTheirFramesStay
+	| window ids before sizes |
+	window := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 3 ] label: 'Halt'.
+	ids := [ ((self framesOf: window) collect: [ :each | each at: 'id' ]) asArray ].
+	before := ids value.
+	self assert: before asSet size equals: before size.
+	sizes := Set with: before size.
+	{ [ window model doStep ]. [ window model doStep ]. [ window model send ]. [ window model send ] } do: [ :step | | after common |
+		step value.
+		after := ids value.
+		common := before size min: after size.
+		self assert: (after last: common) equals: (before last: common).
+		sizes add: after size.
+		before := after ].
+	self assert: sizes size > 1.
+	window model toggleContextStackIndex: 3.
+	window model restart.
+	self assert: ids value equals: (before allButFirst: 2)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testFrameIdsAreNewForANewDebugger
+	| first second |
+	first := (self framesOf: (self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 1 ] label: 'Halt')) collect: [ :each | each at: 'id' ].
+	self closeTestWindows.
+	second := (self framesOf: (self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 1 ] label: 'Halt')) collect: [ :each | each at: 'id' ].
+	self assert: (first asSet intersection: second asSet) isEmpty! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNotifierContext
+	| entry |
+	entry := self entryFor: (self openTestWindow: [ self openNotifier ]) at: 'context'.
+	self assert: (entry at: 'notifier').
+	self assert: (entry at: 'error') equals: 'A notifier'.
+	self assert: (entry at: 'frames') notEmpty.
+	self assert: ((entry at: 'frames') first at: 'index') equals: 1.
+	self deny: (entry at: 'unaccepted_edits')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testInspectorContext
+	| window entry |
+	window := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	entry := self entryFor: window at: 'context'.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'object_class' 'selected_field' 'panes').
+	self assert: (entry at: 'object_class') equals: 'Point'.
+	self assert: (entry at: 'selected_field') isNil.
+	window model toggleIndex: 3.
+	self assert: ((self entryFor: window at: 'context') at: 'selected_field') equals: 'x'.
+	window model toggleIndex: 1.
+	self assert: ((self entryFor: window at: 'context') at: 'selected_field') equals: 'self'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testInspectorContextOfCollectionsAndClasses
+	| window |
+	window := self openTestWindow: [ Inspector openOn: (Dictionary new at: 1 put: 2; yourself) ].
+	self assert: ((self entryFor: window at: 'context') at: 'object_class') equals: 'Dictionary'.
+	window := self openTestWindow: [ Inspector openOn: #(7 8 9) ].
+	window model toggleIndex: 4.
+	self assert: ((self entryFor: window at: 'context') at: 'object_class') equals: 'Array'.
+	self assert: ((self entryFor: window at: 'context') at: 'selected_field') equals: '2'.
+	window := self openTestWindow: [ Inspector openOn: Point ].
+	self assert: ((self entryFor: window at: 'context') at: 'object_class') equals: 'Point class'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testObjectsToolsShowAreNeverSentMessages
+	| inspector debugger classInspector calls inspectorEntry debuggerEntry |
+	inspector := self openTestWindow: [ Inspector openOn: McpBridgeHostileObject new ].
+	classInspector := self openTestWindow: [ Inspector openOn: McpBridgeHostileObject ].
+	debugger := self debuggerOn: [ McpBridgeHostileObject new suspendHere ] label: 'Halt'.
+	McpBridgeUIState levels allButFirst do: [ :level |
+		calls := McpBridgeHostileObject armedDuring: [
+			inspectorEntry := self entryFor: inspector at: level.
+			debuggerEntry := self entryFor: debugger at: level ].
+		self assert: calls equals: 0 ].
+	self deny: (inspectorEntry includesKey: 'unreadable').
+	self assert: (inspectorEntry at: 'object_class') equals: 'McpBridgeHostileObject'.
+	self assert: ((self entryFor: classInspector at: 'context') at: 'object_class') equals: 'McpBridgeHostileObject class'.
+	self assert: ((debuggerEntry at: 'frames') first at: 'receiver_class') equals: 'McpBridgeHostileObject'.
+	self assert: ((debuggerEntry at: 'frames') first at: 'class') equals: 'McpBridgeHostileObject'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state context' stamp: 'claude 27/Dec/2026 12:00:00'!
+testAWindowThatCannotBeReadIsStillListed
+	| browser workspace model entry |
+	browser := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	workspace := self openWorkspace: 'a'.
+	model := browser model.
+	browser instVarNamed: 'model' put: McpBridgeFailingModel new.
+	[ entry := self entryFor: browser at: 'context' ] ensure: [ browser instVarNamed: 'model' put: model ].
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'unreadable').
+	self assert: (entry at: 'unreadable').
+	self assert: (entry at: 'kind') equals: 'Browser'.
+	self deny: ((self entryFor: workspace at: 'context') includesKey: 'unreadable')! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+panesOf: aWindow
+	^ (self entryFor: aWindow at: 'text') at: 'panes'! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+pane: aName text: aString
+	^ (self pane: aName selection: nil)
+		addAll: (self text: aString);
+		yourself! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+pane: aName selection: aStringOrNil
+	^ OrderedDictionary new
+		at: 'pane' put: aName;
+		at: 'selection' put: (aStringOrNil ifNotNil: [ self text: aStringOrNil ]);
+		yourself! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+select: aString in: aTextModelMorph
+	| start |
+	start := aTextModelMorph model actualContents asString findString: aString.
+	aTextModelMorph innerTextMorph editor selectFrom: start to: start + aString size - 1! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+selectionFromOf: aSnapshot
+	^ (aSnapshot at: 'selection_from') ifNotNil: [ :from | { from at: 'window'. from at: 'pane' } ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+snapshotOfOnly: someWindows at: aLevel
+	"For tests that measure the whole snapshot. The world of the headless tests starts empty, but
+	the Transcript may have opened its window meanwhile."
+	self worldWindows do: [ :each |
+		((each isKindOf: TranscriptWindow) and: [ (someWindows includes: each) not ]) ifTrue: [ each delete ]].
+	self assert: self worldWindows asSet equals: someWindows asSet.
+	^ self snapshotAt: aLevel! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+jsonSizeOf: anObject
+	^ McpBridgeUISnapshot new jsonSizeOf: anObject! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTextSnapshotAddsPanes
+	| window entry |
+	window := self openWorkspace: 'x := 1'.
+	entry := self entryFor: window at: 'text'.
+	self assert: entry keys asArray equals: #('id' 'title' 'kind' 'window_class' 'collapsed' 'agent_workspace' 'panes').
+	self assert: (entry at: 'panes') equals: { self pane: 'text' text: 'x := 1' }.
+	"At context, the panes have no text"
+	self assert: ((self entryFor: window at: 'context') at: 'panes') equals: { self pane: 'text' selection: nil }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testPanesOfABrowser
+	| window panes |
+	window := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	panes := self panesOf: window.
+	self assert: (panes collect: [ :each | each at: 'pane' ]) asArray equals: #('code').
+	self assert: ((panes first at: 'text') beginsWith: 'add: newObject').
+	self deny: (panes first at: 'truncated')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testPanesOfDebuggersAndInspectors
+	| debugger notifier inspector |
+	debugger := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 0 ] label: 'Halt'.
+	self assert: ((self panesOf: debugger) collect: [ :each | each at: 'pane' ]) asArray equals: #('code').
+	self assert: (((self panesOf: debugger) first at: 'text') includesSubString: 'suspendAfter: aNumber').
+	notifier := self openTestWindow: [ self openNotifier ].
+	self assert: (self panesOf: notifier) isEmpty.
+	inspector := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	inspector model toggleIndex: 1.
+	((self textPanesOf: inspector) detect: [ :each | (each model instVarNamed: 'textGetter') isNil ]) model actualContents: 'self x'.
+	self assert: (self panesOf: inspector) equals: { self pane: 'code' text: 'self x' }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testValuePanesNeverGiveText
+	| inspector debugger |
+	inspector := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	inspector model toggleIndex: 1.
+	debugger := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 0 ] label: 'Halt'.
+	debugger model receiverInspector toggleIndex: 1.
+	{ inspector. debugger } do: [ :each |
+		self deny: ((self panesOf: each) anySatisfy: [ :pane |
+			(McpBridgeUISnapshot new valuePaneNames includes: (pane at: 'pane')) or: [ (pane at: 'text') includesSubString: '3@4' ]]) ]! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testPanesOfAnOtherWindow
+	| window |
+	window := self openTestWindow: [ self openOtherWindow ].
+	self assert: (self panesOf: window) equals: { self pane: 'text' text: 'top'. self pane: 'text2' text: 'bottom' }! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTranscriptPane
+	| window |
+	window := self worldWindows detect: [ :each | each isKindOf: TranscriptWindow ] ifNone: [
+		self openTestWindow: [ Transcript open ]].
+	Transcript show: 'shown in the Transcript'; newLine.
+	self assert: (self panesOf: window) size equals: 1.
+	self assert: ((self panesOf: window) first at: 'pane') equals: 'text'.
+	self assert: (((self panesOf: window) first at: 'text') includesSubString: 'shown in the Transcript')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTextsIncludeUnacceptedEditsAndCollapsedWindows
+	| workspace browser code |
+	workspace := self openWorkspace: 'abc'.
+	(self editorOf: workspace) selectFrom: 4 to: 3; replaceSelectionWith: 'def'.
+	workspace collapse.
+	self assert: ((self panesOf: workspace) first at: 'text') equals: 'abcdef'.
+	browser := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	code := (browser instVarNamed: 'codePane') innerTextMorph editor.
+	code selectFrom: 1 to: 0; replaceSelectionWith: 'edited '.
+	self assert: (((self panesOf: browser) first at: 'text') beginsWith: 'edited add: newObject').
+	self assert: ((self entryFor: browser at: 'text') at: 'unaccepted_edits')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state text' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTextsAreInTheFormOfSavedFiles
+	#(true false) do: [ :asArrow |
+		self withPreference: #showAssignmentAsLeftArrow as: asArrow do: [
+			self closeSharedWorkspace.
+			self appendShared: 'x := 1. y _ 2. ''canción 😀 _ ^ :=''. ^ x'.
+			self assert: ((self panesOf: self sharedWindow) first at: 'text') equals: 'x := 1. y := 2. ''canción 😀 _ ^ :=''. ^ x' ]].
+	self assert: ((self panesOf: (self openWorkspace: 'a', String crString, 'b', String crlfString, 'c')) first at: 'text')
+		equals: 'a', String lfString, 'b', String lfString, 'c'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testJsonSizeFollowsJsonStringify
+	self assert: (self jsonSizeOf: nil) equals: 4.
+	self assert: (self jsonSizeOf: true) equals: 4.
+	self assert: (self jsonSizeOf: false) equals: 5.
+	self assert: (self jsonSizeOf: 123) equals: 3.
+	self assert: (self jsonSizeOf: 'a"b\c') equals: 9.
+	self assert: (self jsonSizeOf: (String withAll: { Character tab. Character lf. Character cr. Character backspace. Character newPage })) equals: 12.
+	self assert: (self jsonSizeOf: (String with: (Character value: 1) with: (Character value: 31))) equals: 14.
+	self assert: (self jsonSizeOf: (String with: (Character value: 127))) equals: 3.
+	self assert: (self jsonSizeOf: 'é😀') equals: 8.
+	self assert: (self jsonSizeOf: (UnicodeString with: (Character codePoint: 16rD800))) equals: 11.
+	self assert: (self jsonSizeOf: #()) equals: 2.
+	self assert: (self jsonSizeOf: #(1 'a' nil)) equals: 12.
+	self assert: (self jsonSizeOf: OrderedDictionary new) equals: 2.
+	self assert: (self jsonSizeOf: (OrderedDictionary new at: 'a' put: 1; at: 'bc' put: #(true); yourself)) equals: 19! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSnapshotOfExactlyTheLimitIsWhole
+	| window snapshot size |
+	window := self openWorkspace: ''.
+	size := self jsonSizeOf: (self snapshotOfOnly: { window } at: 'text').
+	"The size of the text, in five digits instead of one, also counts"
+	window model actualContents: (String new: 65536 - size - 4 withAll: $a).
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	self assert: (self jsonSizeOf: snapshot) equals: 65536.
+	self deny: (snapshot at: 'truncated').
+	self assert: ((self entryFor: window in: snapshot) at: 'panes') first equals: (self pane: 'text' text: window model actualContents asString)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testSnapshotOneByteOverTheLimitIsCut
+	| window snapshot size pane |
+	window := self openWorkspace: ''.
+	size := (self jsonSizeOf: (self snapshotOfOnly: { window } at: 'text')) + 4.
+	window model actualContents: (String new: 65537 - size withAll: $a).
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	self assert: (snapshot at: 'truncated').
+	pane := ((self entryFor: window in: snapshot) at: 'panes') first.
+	self assert: (pane at: 'truncated').
+	self assert: (pane at: 'size') equals: 65537 - size.
+	"Cutting one byte also turns two false into true, one byte shorter each"
+	self assert: (pane at: 'text') size equals: 65536 - size.
+	self assert: (self jsonSizeOf: snapshot) equals: 65534! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTextsAreCutToOneCommonLength
+	| short long longer snapshot texts limit |
+	short := self openWorkspace: 'short'.
+	long := self openWorkspace: (String new: 40000 withAll: $b).
+	longer := self openWorkspace: (String new: 50000 withAll: $c).
+	snapshot := self snapshotOfOnly: { short. long. longer } at: 'text'.
+	texts := { short. long. longer } collect: [ :each | ((self entryFor: each in: snapshot) at: 'panes') first ].
+	self assert: (texts first at: 'text') equals: 'short'.
+	self deny: (texts first at: 'truncated').
+	self assert: (texts second at: 'truncated').
+	self assert: (texts third at: 'truncated').
+	self assert: (texts second at: 'text') size equals: (texts third at: 'text') size.
+	self assert: (texts second at: 'size') equals: 40000.
+	self assert: ((texts second at: 'text') allSatisfy: [ :each | each = $b ]).
+	"The largest common length that fits"
+	self assert: (self jsonSizeOf: snapshot) <= 65536.
+	limit := (texts second at: 'text') size + 1.
+	long model actualContents: (String new: limit withAll: $b).
+	longer model actualContents: (String new: limit withAll: $c).
+	self assert: (self jsonSizeOf: (self snapshotOfOnly: { short. long. longer } at: 'text')) > (65536 - 4)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testCutsKeepTheBeginningAndNeverSplitACharacter
+	| window snapshot pane |
+	window := self openWorkspace: 'start', (String new: 70000 withAll: $a).
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	pane := ((self entryFor: window in: snapshot) at: 'panes') first.
+	self assert: ((pane at: 'text') beginsWith: 'start').
+	"Make the cut fall inside a 4-byte character, wherever it falls"
+	window model actualContents: (UnicodeString new: 20000 withAll: (Character codePoint: 16r1F600)).
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	pane := ((self entryFor: window in: snapshot) at: 'panes') first.
+	self assert: (pane at: 'truncated').
+	self assert: (pane at: 'size') equals: 80000.
+	self assert: ((pane at: 'text') allSatisfy: [ :each | each codePoint = 16r1F600 ]).
+	self assert: (self jsonSizeOf: snapshot) <= 65536.
+	self assert: (self jsonSizeOf: snapshot) > (65536 - 4 - 4)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTheTranscriptKeepsItsEnd
+	| window snapshot pane |
+	window := self worldWindows detect: [ :each | each isKindOf: TranscriptWindow ] ifNone: [
+		self openTestWindow: [ Transcript open ]].
+	self withoutTranscriptOnStdoutDo: [ Transcript show: (String new: 70000 withAll: $t); show: 'THE END' ].
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	pane := ((self entryFor: window in: snapshot) at: 'panes') first.
+	self assert: (pane at: 'truncated').
+	self assert: ((pane at: 'text') endsWith: 'THE END')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTheSelectionIsCutLikeAnyText
+	| window snapshot |
+	window := self openWorkspace: (String new: 70000 withAll: $s).
+	self focus: (self paneOf: window) innerTextMorph.
+	(self editorOf: window) selectAll.
+	snapshot := self snapshotOfOnly: { window } at: 'context'.
+	self assert: (snapshot at: 'truncated').
+	self assert: ((snapshot at: 'selection') at: 'truncated').
+	self assert: ((snapshot at: 'selection') at: 'size') equals: 70000.
+	self assert: (self jsonSizeOf: snapshot) <= 65536! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testPaneSelectionsAreCutLikeAnyText
+	| window snapshot pane |
+	window := self openWorkspace: (String new: 70000 withAll: $s).
+	(self editorOf: window) selectAll.
+	window activate.
+	self focus: nil.
+	snapshot := self snapshotOfOnly: { window } at: 'text'.
+	self assert: (snapshot at: 'truncated').
+	pane := ((self entryFor: window in: snapshot) at: 'panes') first.
+	self assert: ((pane at: 'selection') at: 'truncated').
+	self assert: ((pane at: 'selection') at: 'size') equals: 70000.
+	self assert: ((snapshot at: 'selection') at: 'truncated').
+	"Three texts cut to one length"
+	self assert: ((pane at: 'selection') at: 'text') size equals: (pane at: 'text') size.
+	self assert: ((snapshot at: 'selection') at: 'text') size equals: (pane at: 'text') size.
+	self assert: (self jsonSizeOf: snapshot) <= 65536.
+	self assert: (self jsonSizeOf: snapshot) > (65536 - 12)! !
+
+!McpBridgeTests methodsFor: 'tests - ui state size' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTooLargeEvenWithoutTexts
+	| window outcome |
+	window := self openWorkspace: 'text'.
+	window setLabel: (String new: 70000 withAll: $l).
+	outcome := self snapshotOfOnly: { window } at: 'text'.
+	self assert: outcome first equals: 'text_too_large'.
+	self assert: (outcome second beginsWith: 'the snapshot is ').
+	self assert: (outcome second endsWith: ' bytes with every text cut to empty; the limit is 65536 bytes')! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+withoutTranscriptOnStdoutDo: aBlock
+	| previous |
+	previous := Transcript instVarNamed: 'logToStdout'.
+	Transcript logToStdout: false.
+	aBlock ensure: [ Transcript logToStdout: previous ]! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+getUiState
+	^ self exchangeWithUI: '{"op": "get_ui_state", "params": {}}'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testGetUiStateOverTheConnection
+	| window response entry |
+	McpBridgeUIState chooseLevel: nil.
+	window := self openWorkspace: 'x := 1'.
+	self connectWithVisibleUIOn: 17971.
+	response := self getUiState.
+	self assert: (response at: 'ok').
+	self assert: ((response at: 'result') at: 'level') equals: 'text'.
+	entry := self entryFor: window in: (response at: 'result').
+	self assert: ((entry at: 'panes') first at: 'text') equals: 'x := 1'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testGetUiStateIgnoresItsParams
+	| window response |
+	McpBridgeUIState chooseLevel: 'context'.
+	window := self openWorkspace: 'a'.
+	self connectWithVisibleUIOn: 17972.
+	response := self exchangeWithUI: '{"op": "get_ui_state", "params": {"level": "text", "windows": ["w1"], "junk": [1, 2]}}'.
+	self assert: ((response at: 'result') at: 'level') equals: 'context'.
+	self assert: (self entryFor: window in: (response at: 'result')) notNil.
+	self assert: McpBridgeUIState level equals: 'context'.
+	response := self exchangeWithUI: '{"op": "get_ui_state"}'.
+	self assert: ((response at: 'result') at: 'level') equals: 'context'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNoOperationSetsTheLevel
+	"Only the level menu of the World menu chooses a level"
+	| senders |
+	senders := (Smalltalk allCallsOn: #chooseLevel:) select: [ :each |
+		each actualClass category = 'MCP-Bridge' ].
+	self assert: (senders collect: [ :each | each actualClass name, '>>', each methodSymbol ]) asArray equals: #('McpBridgeUIState class>>levelMenu').
+	self deny: ((McpBridgeConnection new operationHandlers keys) anySatisfy: [ :each | each includesSubString: 'level' ])! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testWritingToTheAgentWorkspaceDoesNotChangeTheLevel
+	McpBridgeUIState chooseLevel: 'context'.
+	self connectWithVisibleUIOn: 17973.
+	self write: 'McpBridgeUIState chooseLevel: ''text''. McpBridgeUIState chooseLevel: ''off'''.
+	self assert: McpBridgeUIState level equals: 'context'.
+	self assert: (((self getUiState at: 'result') at: 'level')) equals: 'context'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testOffIsAnsweredAtOnceEvenWithoutAUserInterface
+	| response result |
+	McpBridgeUIState chooseLevel: 'off'.
+	"The image that runs the tests is headless, and nothing lets the UI run"
+	self connectOn: 17974.
+	response := self exchange: '{"op": "get_ui_state", "params": {}}'.
+	self assert: (response at: 'ok').
+	result := response at: 'result'.
+	self assert: result keys asArray equals: #('level' 'levels' 'message').
+	self assert: (result at: 'level') equals: 'off'.
+	self assert: (result at: 'levels') asArray equals: McpBridgeUIState levels asArray.
+	self assert: ((result at: 'message') includesSubString: 'turned UI sharing off').
+	self assert: ((result at: 'message') includesSubString: '''layout''').
+	self assert: ((result at: 'message') includesSubString: 'World menu').
+	McpBridgeServer treatAsVisibleUI: true.
+	self assert: ((self exchange: '{"op": "get_ui_state", "params": {}}') at: 'ok')! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testNoUserInterfaceAboveOff
+	McpBridgeUIState chooseLevel: 'layout'.
+	self connectOn: 17975.
+	self assert: (self exchange: '{"op": "get_ui_state", "params": {}}') isError: 'no_ui' message: 'this image has no visible user interface'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testBusyUserInterfaceAboveOff
+	McpBridgeUIState chooseLevel: 'layout'.
+	self connectWithVisibleUIOn: 17976.
+	self assertUIBusy: (self exchange: '{"op": "get_ui_state", "params": {}}').
+	self pumpUI.
+	"Nothing more was sent for the refused request"
+	self assert: ((self exchange: '{"op": "get_platform_name", "params": {}}') at: 'result') equals: Smalltalk platformName! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testALevelChosenWhileWaitingForTheUIApplies
+	| response |
+	McpBridgeUIState chooseLevel: 'text'.
+	self connectWithVisibleUIOn: 17977.
+	self send: '{"op": "get_ui_state", "params": {}}'.
+	self waitUntilQueued.
+	McpBridgeUIState chooseLevel: 'layout'.
+	self waitUntil: [ self pumpUI. clientSocket dataAvailable ].
+	response := self receiveResponse at: 'result'.
+	self assert: (response at: 'level') equals: 'layout'.
+	self deny: (response includesKey: 'selection').
+	McpBridgeUIState chooseLevel: 'text'.
+	self send: '{"op": "get_ui_state", "params": {}}'.
+	self waitUntilQueued.
+	McpBridgeUIState chooseLevel: 'off'.
+	self waitUntil: [ self pumpUI. clientSocket dataAvailable ].
+	self assert: (self receiveResponse at: 'result') equals: McpBridgeUISnapshot offResult! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTheLevelAppliesToEveryConnection
+	McpBridgeUIState chooseLevel: 'context'.
+	self connectWithVisibleUIOn: 17978.
+	self assert: ((self getUiState at: 'result') at: 'level') equals: 'context'.
+	clientSocket destroy.
+	McpBridgeServer stop.
+	self connectWithVisibleUIOn: 17979.
+	self assert: ((self getUiState at: 'result') at: 'level') equals: 'context'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testGetUiStateIsLoggedByNameOnly
+	self
+		assert: (McpBridgeConnection new descriptionForLogOf: (Json readFrom: '{"op": "get_ui_state", "params": {"secret": "x"}}' readStream))
+		equals: 'request: get_ui_state'! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testASnapshotShowsOneMoment
+	"A message the UI had queued before the request runs before the snapshot, not during it"
+	| first opened response |
+	McpBridgeUIState chooseLevel: 'layout'.
+	self connectWithVisibleUIOn: 17980.
+	first := self getUiState at: 'result'.
+	self assert: (self getUiState at: 'result') equals: first.
+	UISupervisor whenUIinSafeState: [ opened := self openWorkspace: 'queued before' ].
+	self send: '{"op": "get_ui_state", "params": {}}'.
+	self waitUntil: [ self pumpUI. clientSocket dataAvailable ].
+	response := self receiveResponse at: 'result'.
+	self assert: (self entryFor: opened in: response) notNil! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testASnapshotChangesNothing
+	| windows before |
+	windows := self openSnapshotFixture.
+	before := self stateOf: windows.
+	McpBridgeUIState levels allButFirst do: [ :each | self snapshotAt: each ].
+	self assert: (self stateOf: windows) equals: before! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+openSnapshotFixture
+	"A collapsed window, a focused pane with a selection, a scrolled pane, unaccepted edits, an inspector and a debugger"
+	| collapsed focused browser inspector debugger |
+	collapsed := self openWorkspace: 'collapsed'.
+	collapsed collapse.
+	browser := self openTestWindow: [ BrowserWindow fullOnClass: OrderedCollection selector: #add: ].
+	(browser instVarNamed: 'codePane') innerTextMorph editor selectFrom: 1 to: 0; replaceSelectionWith: 'edited '.
+	inspector := self openTestWindow: [ Inspector openOn: 3 @ 4 ].
+	inspector model toggleIndex: 3.
+	debugger := self debuggerOn: [ McpBridgeUITestSubject new suspendAfter: 120 ] label: 'Halt'.
+	focused := self openWorkspace: (String new: 2000 withAll: $f), 'selected', String lfString.
+	(self paneOf: focused) scrollBy: 0 @ 20.
+	self focus: (self paneOf: focused) innerTextMorph.
+	(self editorOf: focused) selectFrom: 2001 to: 2008.
+	^ { collapsed. browser. inspector. debugger. focused }! !
+
+!McpBridgeTests methodsFor: 'support' stamp: 'claude 27/Dec/2026 12:00:00'!
+stateOf: someWindows
+	"What a snapshot must leave as it was"
+	| state |
+	state := OrderedCollection new.
+	state
+		add: (self worldWindows collect: [ :each | each ]) asArray;
+		add: (someWindows collect: [ :each | each visible ]);
+		add: (someWindows collect: [ :each | each label ]);
+		add: SystemWindow topWindow;
+		add: (UISupervisor ui activeHand instVarNamed: 'keyboardFocus');
+		add: (Transcript instVarNamed: 'lastIndex');
+		add: Smalltalk allClasses size;
+		add: Smalltalk keys size.
+	someWindows do: [ :window |
+		(self allMorphsOf: window) do: [ :each |
+			(each isKindOf: InnerTextMorph) ifTrue: [ | editor |
+				editor := each instVarNamed: 'editor'.
+				state
+					add: editor notNil;
+					add: each hasUnacceptedEdits;
+					add: each model actualContents asString;
+					add: (each model instVarNamed: 'undoRedoCommands') position;
+					add: (editor ifNotNil: [ { editor markIndex. editor pointIndex } ]) ].
+			(each isKindOf: PluggableScrollPane) ifTrue: [ state add: each scrollerOffset ].
+			(each isKindOf: PluggableListMorph) ifTrue: [ state add: each scroller selectedRow; add: (each instVarNamed: 'list') copy ]].
+		(window model isKindOf: Debugger) ifTrue: [
+			state
+				add: (window model instVarNamed: 'contextStack') size;
+				add: (window model instVarNamed: 'contextStackIndex') ]].
+	^ state asArray! !
+
+!McpBridgeTests methodsFor: 'tests - ui state operation' stamp: 'claude 27/Dec/2026 12:00:00'!
+testTheSharedWorkspaceIsNotGovernedByTheLevel
+	McpBridgeUIState levels do: [ :each |
+		McpBridgeUIState chooseLevel: each.
+		self connectWithVisibleUIOn: 17981.
+		self assert: ((self write: each) at: 'ok').
+		self assert: ((self readOverSocket at: 'text') endsWith: each).
+		clientSocket destroy.
+		McpBridgeServer stop ]! !

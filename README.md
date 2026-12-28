@@ -6,7 +6,10 @@ Two related efforts living in one repo, both centered on [Cuis Smalltalk](https:
   image (categories, classes, protocols, methods, source, comments) as tools Claude Code can
   call, so an AI assistant can browse a live image the way a developer would through the
   System Browser. It also lets the assistant read and write one shared "Agent Workspace" window
-  in the image; its text is never run by the bridge. And it has host-side tools, no image
+  in the image; its text is never run by the bridge. And it lets the assistant see what you see
+  (`get_ui_state`): windows, focus, selections and pane texts, up to a visibility level you set
+  from the image's World menu (`text` by default, or lower, or off). It never shows object
+  values, and nothing sent to the image is executed. And it has host-side tools, no image
   needed, that mirror the OpenSmalltalk VM source locally (`setup_vm_mirror`) and return a
   primitive's C source from the exact commit the running VM was built from (`get_vm_source`),
   and one that runs Smalltalk code or SUnit tests in a transient headless Cuis

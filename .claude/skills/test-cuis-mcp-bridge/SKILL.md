@@ -19,7 +19,7 @@ the shared, mutable working image), fileIns `JSON`, `Network-Kernel`, `MCP-Bridg
 Exit codes: `0` pass, `1` real test failure, `124` timeout/crash, `2` setup error (missing
 VM/script/zip — run `tools/fetch-cuis.sh` if `Cuis7-8-main/` is missing).
 
-Expect a line like `123 run, 123 passes, 0 expected failures/errors, 0 failures, 0 errors, 0
+Expect a line like `216 run, 216 passes, 0 expected failures/errors, 0 failures, 0 errors, 0
 unexpected passes` followed by `DONE exitCode=0`.
 
 **No single-test filtering** — this harness always runs the entire suite; there's no

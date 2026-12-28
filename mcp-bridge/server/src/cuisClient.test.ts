@@ -427,7 +427,7 @@ describe('CuisClient', () => {
               } else {
                 handshakeDone = true;
                 handshakes.push(line);
-                socket.write('{"ok": true, "result": {"protocol_version": 4}}\n');
+                socket.write('{"ok": true, "result": {"protocol_version": 5}}\n');
               }
             }
           });
@@ -442,12 +442,12 @@ describe('CuisClient', () => {
     const write = (client: CuisClient): Promise<unknown> =>
       client.sendRequest('write_workspace', { text: 'a' }, { resend: false });
 
-    it('sends protocol version 4 in the handshake', async () => {
+    it('sends protocol version 5 in the handshake', async () => {
       const client = await startServer(() => undefined);
       await client.connect();
       expect(JSON.parse(handshakes[0]!)).toEqual({
         op: 'handshake',
-        params: { protocol_version: 4 },
+        params: { protocol_version: 5 },
       });
     });
 

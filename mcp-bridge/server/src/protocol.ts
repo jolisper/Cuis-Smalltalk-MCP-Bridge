@@ -10,7 +10,7 @@
  */
 
 /** The wire protocol version this bridge process is built against. */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** The ten error codes defined by the wire protocol, exact snake_case spelling. */
 export type ErrorCode =
@@ -148,6 +148,95 @@ export interface WriteWorkspaceResult {
   revision: string | null;
 }
 
+export interface GetUiStateParams {}
+
+/**
+ * A text copied from the screen: a pane's text or a selection, cut to fit the size limit.
+ * `size` is the full text's length in UTF-8 bytes.
+ */
+export interface UiText {
+  text: string;
+  truncated: boolean;
+  size: number;
+}
+
+/**
+ * A text pane of a window, named as `focus.pane` names it. From `context` it has its own
+ * `selection`, with or without the focus; from `text`, also its text.
+ */
+export interface UiPane extends Partial<UiText> {
+  pane: string;
+  selection: UiText | null;
+}
+
+/** One debugger frame; `class`, `side` and `selector` are what get_method_source takes. */
+export interface UiFrame {
+  index: number;
+  id: string;
+  method: string;
+  class: string;
+  side: Side;
+  selector: string;
+  receiver_class: string;
+  block: boolean;
+}
+
+/**
+ * One window. Fields of a level above the snapshot's are absent, not null. `kind` is a string
+ * so that kinds added later still parse; a consumer treats an unknown kind as "Other".
+ */
+export interface UiWindow {
+  // layout
+  id: string;
+  title: string;
+  kind: 'Browser' | 'Debugger' | 'Inspector' | 'Workspace' | 'Transcript' | 'Other' | string;
+  window_class: string;
+  collapsed: boolean;
+  notifier?: boolean;
+  agent_workspace?: boolean;
+  unreadable?: true;
+  // context: Browser
+  category?: string | null;
+  class?: string | null;
+  side?: Side | null;
+  protocol?: string | null;
+  selector?: string | null;
+  unaccepted_edits?: boolean;
+  // context: Debugger
+  error?: string | null;
+  frames?: UiFrame[];
+  more_frames?: boolean;
+  selected_frame?: number | null;
+  // context: Inspector
+  object_class?: string;
+  selected_field?: string | null;
+  // context: every kind (text fields from `text`)
+  panes?: UiPane[];
+}
+
+/** The result at `off`: only the level, the levels and why nothing is shown. */
+export interface UiStateOff {
+  level: 'off';
+  levels: string[];
+  message: string;
+}
+
+/** The result above `off`; `level` is a string so that levels added later still parse. */
+export interface UiStateSnapshot {
+  level: string;
+  levels: string[];
+  windows: UiWindow[];
+  active_window: string | null;
+  focus: { window: string; pane: string | null } | null;
+  /** The focused pane's selection; with no focus, the first in the active window's panes. */
+  selection?: UiText | null;
+  /** Where `selection` comes from, or null when it is null. */
+  selection_from?: { window: string; pane: string | null } | null;
+  truncated?: boolean;
+}
+
+export type GetUiStateResult = UiStateOff | UiStateSnapshot;
+
 // --- Generic request envelope and per-operation discriminated union --------------------
 
 /** Generic request envelope: any operation name paired with a params object. */
@@ -156,7 +245,7 @@ export interface McpBridgeRequest {
   params: Record<string, unknown>;
 }
 
-/** Discriminated union of the 15 operations' requests. */
+/** Discriminated union of the 16 operations' requests. */
 export type McpBridgeOperationRequest =
   | { op: 'list_categories'; params: ListCategoriesParams }
   | { op: 'list_classes'; params: ListClassesParams }
@@ -172,7 +261,8 @@ export type McpBridgeOperationRequest =
   | { op: 'get_platform_subtype'; params: GetPlatformSubtypeParams }
   | { op: 'get_loaded_modules'; params: GetLoadedModulesParams }
   | { op: 'read_workspace'; params: ReadWorkspaceParams }
-  | { op: 'write_workspace'; params: WriteWorkspaceParams };
+  | { op: 'write_workspace'; params: WriteWorkspaceParams }
+  | { op: 'get_ui_state'; params: GetUiStateParams };
 
 // --- Handshake --------------------------------------------------------------------------
 

@@ -3,7 +3,10 @@
 A bridge that exposes read-only reflection into a running Cuis Smalltalk image — categories,
 classes, protocols, methods, source, and comments — as MCP tools, so Claude Code can explore a
 live image the way a developer would through the System Browser. It can also read and write one
-shared workspace window in the image, whose text only the user can evaluate.
+shared workspace window in the image, whose text only the user can evaluate, and read a snapshot
+of the image's windows, focus, selections and pane texts, up to a visibility level the user sets
+in the image (`text` by default). No level shows object values, and nothing sent over the wire is
+executed.
 
 The bridge has two halves: a small package loaded into the Cuis image (`mcp-bridge/image/`)
 that runs a TCP server, and a Node.js process (`mcp-bridge/server/`) that speaks MCP over
@@ -42,8 +45,8 @@ To load:
 2. Browse to `mcp-bridge/image/MCP-Bridge.pck.st` and fileIn it.
 3. Confirm it registers under **Installed Packages** (World menu → Open... → Installed
    Packages) as `MCP-Bridge`, alongside a new `MCP-Bridge` class category containing
-   `McpBridgeServer`, `McpBridgeConnection`, `McpBridgeConnectionQueue`, and
-   `McpBridgeSharedWorkspace`.
+   `McpBridgeServer`, `McpBridgeConnection`, `McpBridgeConnectionQueue`,
+   `McpBridgeSharedWorkspace`, `McpBridgeUISnapshot` and `McpBridgeUIState`.
 
 (This describes the normal interactive File List workflow. It's a different, GUI-driven load
 path from the headless `CodePackageFile installPackage:` mechanism used by this initiative's
@@ -54,7 +57,7 @@ keeps that older version, and every tool call fails with `protocol_mismatch`. Ru
 `McpBridgeServer stop.` in it, fileIn the new `MCP-Bridge.pck.st` the same way, start the server
 again (step 3), and save the image. This also applies to `cuisctl start <name> --bridge`: it
 installs the package only when the image doesn't have `McpBridgeServer`, so it doesn't replace an
-old one.
+old one. Reinstalling keeps the visibility level you chose (see "What the assistant sees").
 
 ## 3. Start the Cuis-side server
 
@@ -169,6 +172,9 @@ whole bridge failing to start.
 - `write_workspace` — Append to the shared workspace or replace its text. Takes `text`
   (required), `mode` (`"append"`, the default, or `"replace"`) and `revision` (for replace only),
   and returns `{ created, revision }`.
+- `get_ui_state` — Read a snapshot of the image's user interface: windows, focus, selections and
+  pane texts, up to the visibility level you set. Takes no parameters. See "What the assistant
+  sees" below.
 - `setup_vm_mirror` — Host-side, no Cuis image needed. Start (or check on) a local bare mirror
   of the OpenSmalltalk VM source. Takes no parameters and returns immediately with
   `{ "status": "ready" | "in_progress" | "started" }`; `started` means a background
@@ -193,7 +199,8 @@ whole bridge failing to start.
 Workspace", which you and Claude Code can both edit:
 
 - The first write opens it, without taking the keyboard focus. Later writes don't move, raise or
-  expand it, and each one is a single undo step. No other workspace is ever read or written.
+  expand it, and each one is a single undo step. No other workspace is ever written. (Other
+  windows can be read with `get_ui_state`, up to the level you set.)
 - The bridge never evaluates the text. You do, with Do-it or Print-it as usual.
 - Reading includes your unsaved edits and the text you have selected.
 - Replacing needs the `revision` of the text being replaced, from a read just before. If you typed
@@ -206,6 +213,38 @@ Workspace", which you and Claude Code can both edit:
 - It needs a visible image: a headless one answers `no_ui`. While Cuis is busy, for example with a
   dialog open or a long Do-it, both tools fail with `ui_busy` after 3 seconds, and nothing is
   written later.
+
+### What the assistant sees
+
+`get_ui_state` gives Claude Code a snapshot of the image's user interface, taken only when it calls
+the tool. How much it shows is one **visibility level** that only you set, from the World menu
+entry **Agent visibility: <level>**. Choosing it lists the levels with the current one checked;
+each includes the ones above it:
+
+- `off` — nothing. The tool answers that sharing is off and which level would be needed.
+- `layout` — the windows front to back, their title and kind (Browser, Debugger, Inspector,
+  Workspace, Transcript or Other), which are collapsed, the active window and the focused pane.
+- `context` — what each tool points at: a browser's category, class, side, protocol and method,
+  and whether it has unaccepted edits; a debugger's error and stack frames (`Class>>selector`, the
+  selected one marked); an inspector's object class and selected field; the text selected in each
+  text pane, whether or not it has the focus. The top-level selection is the focused pane's, or,
+  when nothing has the focus, the one in the active window, with the window and pane it came
+  from. With Cuis's default *focus follows mouse*, moving the pointer to the terminal releases the
+  focus, so this is what lets you select a line in Cuis and then ask about it.
+- `text` — the text of each window's panes, unsaved edits included, other workspaces and the
+  Transcript too. **This is the default.**
+
+- No level shows object values: no debugger variables, inspector values or print strings. Texts
+  only come from panes the user types or reads code in.
+- Claude Code cannot change the level; no tool or request does. Text it writes to the Agent
+  Workspace changes nothing unless you evaluate it.
+- `read_workspace` and `write_workspace` work as before at every level, `off` included.
+- The level is saved with the image and kept when you reinstall the package. A later version that
+  adds a higher level (`live`) raises an image where you never chose one to it.
+- A snapshot takes at most 64 KB: longer texts, selections included, are cut to one common length
+  and marked `truncated` (the Transcript keeps its end).
+- Above `off`, it needs a visible image (`no_ui` otherwise) and answers `ui_busy` when Cuis is busy
+  for 3 seconds, like the shared workspace.
 
 `setup_vm_mirror` requires `git` on PATH (`git_unavailable` otherwise). Its only writes are
 under `~/.cuis-mcp-bridge/` (`vm-mirror/`, `vm-mirror.lock`, `vm-mirror.error`, and a transient
@@ -365,10 +404,11 @@ Cuis-side tool calls can fail with one of ten structured error codes:
 - `stale_revision` — the shared workspace changed since the revision was read, or a replace of an
   open workspace had no revision. Nothing was written. Read again.
 - `text_too_large` — the shared workspace has, or would have, more than 64 KB. Nothing was
-  written.
+  written. From `get_ui_state`: the snapshot is over 64 KB even with every text cut, for example
+  because of very long window titles.
 - `ui_busy` — Cuis didn't respond within 3 seconds, usually because of an open dialog or a long
   evaluation. Nothing was written, and it won't be later.
-- `no_ui` — the image is headless, so there is no window to share.
+- `no_ui` — the image is headless, so there is no window to share or show.
 
 The host-side VM source tools (`setup_vm_mirror`, `get_vm_source`) don't talk to Cuis and use
 their own codes instead, reported as `"<code>: <message>"`:
