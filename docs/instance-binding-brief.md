@@ -51,7 +51,9 @@ with `port_in_use`.
   (stopped, running), whether the bridge is on, and socket path. It works with no image bound.
   The agent calls it when the user asks to connect and shows the result to the user.
 - **`select_image(name)`**: binds the session to that instance, if it is running with the bridge.
-  Calling it on a bound session fails with `already_bound`, naming the bound instance.
+  Otherwise it fails with `image_stopped` or `bridge_off`, whose messages give the cuisctl
+  commands of the matching workflow below. Calling it on a bound session fails with
+  `already_bound`, naming the bound instance.
 - **`select_image(path)`** and **`select_image(port)`**: bind the session to the bridge listening
   on that socket path or loopback TCP port. The agent uses them only when the user asks for a
   specific path or port; they cover bridges cuisctl does not manage (started by hand with
@@ -69,7 +71,13 @@ Connect to an existing image:
 
 1. The user asks the agent to connect to an image.
 2. The agent calls `list_images`, shows the user the instances and asks which one.
-3. The agent calls `select_image(<name>)` with the user's answer.
+3. If the chosen instance is running with the bridge, the agent calls `select_image(<name>)`.
+4. If it is stopped, the agent first runs `cuisctl start <name> --bridge` (GUI, cuisctl's
+   default; `--headless` only if the user asks), then calls `select_image(<name>)`.
+5. If it is running without the bridge, the agent first saves and restarts it in the same mode:
+   `cuisctl stop <name> --save`, then `cuisctl start <name> --bridge` (with `--headless` if it
+   was running headless), then calls `select_image(<name>)`. If the save fails (`not_saved`), the
+   agent stops there and tells the user; it does not start the image again.
 
 Start a new image and connect to it:
 
@@ -82,7 +90,8 @@ Connect to a specific socket or port:
 1. The user asks the agent to connect to the bridge on a given socket path or port.
 2. The agent calls `select_image(path: <path>)` or `select_image(port: <port>)`.
 
-All three only work in an unbound session.
+All three only work in an unbound session. Choosing the image is the user's decision; starting,
+saving and restarting the chosen image is the agent's, with no further confirmation.
 
 ## Constraints
 
@@ -132,6 +141,9 @@ A transient headless Cuis listened on a Unix socket at cuisctl-style paths and a
   running.
 - After the user picks an image, `select_image` binds the session and image tools work.
 - A bound session cannot select another image.
+- Choosing a stopped instance starts it with the bridge and binds the session to it.
+- Choosing an instance running without the bridge saves it, restarts it with the bridge in the
+  same mode and binds the session to it; its unsaved changes survive.
 - When the bound image stops, image tools return `connection_lost`; when it starts again, they
   work again in the same session.
 - The agent can create and start a new instance with cuisctl and, after the user confirms, use it
